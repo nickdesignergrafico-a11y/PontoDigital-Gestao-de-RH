@@ -1,9 +1,13 @@
-const CACHE_NAME = 'pontodigital-cache-v3';
+const CACHE_NAME = 'pontodigital-cache-v5';
 const urlsToCache = [
   '/',
   '/index.html',
   '/pwa-icon.png',
   '/pwa-icon-512.png',
+  '/pwa-maskable-512x512.png',
+  '/apple-touch-icon.png',
+  '/assets/aistudio/22a5bc49-1adb-4b41-88db-4f39817995b1_01464727.png',
+  '/assets/aistudio/fdcc8b99-0252-413a-a737-5b76cecc6b6d_a1ca81b4.png',
   '/manifest.json'
 ];
 

@@ -541,8 +541,8 @@ export default function Dashboard() {
         {isInstallable && (
           <div className="mx-4 mb-3 p-4 bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/20 rounded-2xl flex flex-col gap-3 shadow-xl">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center text-white font-bold shrink-0 shadow-lg shadow-emerald-500/20 overflow-hidden">
-                <img src="/pwa-icon.png" alt="App Icon" className="w-full h-full object-cover" />
+              <div className="w-11 h-11 rounded-xl bg-[#091326] border border-blue-500/30 p-1 flex items-center justify-center shrink-0 shadow-lg shadow-blue-500/15 overflow-hidden">
+                <img src="/pwa-icon.png" alt="Ponto Digital" className="w-full h-full object-contain" />
               </div>
               <div className="overflow-hidden">
                 <p className="text-white font-semibold text-sm">Instalar Aplicativo</p>
@@ -639,8 +639,8 @@ export default function Dashboard() {
 
               <div className="flex justify-between items-start relative z-10">
                 <div className="flex items-center gap-3">
-                  <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 p-0.5 shadow-xl shadow-emerald-500/20 overflow-hidden border border-emerald-500/40">
-                    <img src="/pwa-icon.png" alt="Sentinela Icon" className="w-full h-full object-cover rounded-[14px]" />
+                  <div className="w-14 h-14 rounded-2xl bg-[#091326] p-1.5 shadow-xl shadow-blue-500/20 overflow-hidden border border-blue-500/40 shrink-0">
+                    <img src="/pwa-icon.png" alt="Ponto Digital" className="w-full h-full object-contain" />
                   </div>
                   <div>
                     <h3 className="font-bold text-lg text-slate-100">Instalar o Sentinela</h3>

@@ -3,7 +3,7 @@ import { signInWithEmailAndPassword, createUserWithEmailAndPassword, GoogleAuthP
 import { collection, query, where, getDocs, limit, setDoc, doc, getDoc, deleteDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../../lib/firebase';
 import { motion } from 'motion/react';
-import { LogIn, User as UserIcon, ShieldCheck, Chrome, Eye, EyeOff } from 'lucide-react';
+import { LogIn, User as UserIcon, Chrome, Eye, EyeOff } from 'lucide-react';
 import { cn, formatCPF } from '../../lib/utils';
 
 export default function LoginPage() {
@@ -430,12 +430,13 @@ export default function LoginPage() {
         className="w-full max-w-md"
       >
         <div className="bg-white rounded-3xl p-8 shadow-2xl border border-black/5">
-          <div className="flex flex-col items-center mb-8">
-            <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mb-4 shadow-lg shadow-blue-500/20">
-              <ShieldCheck className="w-10 h-10 text-white" />
-            </div>
-            <h1 className="text-3xl font-bold text-slate-900">PontoDigital</h1>
-            <p className="text-slate-500 mt-2">Gestão Inteligente de Ponto</p>
+          <div className="flex flex-col items-center mb-6">
+            <img
+              src="/assets/aistudio/22a5bc49-1adb-4b41-88db-4f39817995b1_01464727.png"
+              alt="PontoDigital"
+              className="w-28 h-28 object-contain mb-2 drop-shadow-md"
+            />
+            <p className="text-slate-500 text-sm font-medium">Gestão Inteligente de Ponto</p>
           </div>
 
           {isRecovering ? (
