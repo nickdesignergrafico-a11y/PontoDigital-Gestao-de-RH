@@ -432,7 +432,7 @@ export default function LoginPage() {
         <div className="bg-white rounded-3xl p-8 shadow-2xl border border-black/5">
           <div className="flex flex-col items-center mb-6">
             <img
-              src="/assets/aistudio/22a5bc49-1adb-4b41-88db-4f39817995b1_01464727.png"
+              src="/assets/aistudio/2739ef24-4de9-4140-923f-e4089e254503_01464727.png"
               alt="PontoDigital"
               className="w-28 h-28 object-contain mb-2 drop-shadow-md"
             />

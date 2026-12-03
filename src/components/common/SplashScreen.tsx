@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
 
-export const SPLASH_LOGO_SRC = '/assets/aistudio/22a5bc49-1adb-4b41-88db-4f39817995b1_01464727.png';
+export const SPLASH_LOGO_SRC = '/assets/aistudio/2739ef24-4de9-4140-923f-e4089e254503_01464727.png';
 export const SPLASH_BG_SRC = '/assets/aistudio/fdcc8b99-0252-413a-a737-5b76cecc6b6d_a1ca81b4.png';
 
 interface SplashScreenProps {
@@ -14,42 +14,22 @@ export default function SplashScreen({ durationMs = 5000 }: SplashScreenProps) {
     <motion.div
       initial={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.45, ease: 'easeInOut' } }}
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none px-6 bg-[#040914]"
+      className="fixed inset-0 w-screen h-[100dvh] z-[100] flex flex-col items-center justify-center overflow-hidden select-none px-6 bg-[#040914]"
     >
-      {/* Ambient blurred fill for wide/landscape screens */}
+      {/* Full-screen background image edge-to-edge */}
       <img
         src={SPLASH_BG_SRC}
         alt=""
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-45 hidden md:block"
+        className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center"
       />
-
-      {/* Main crisp splash background image */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="relative w-full h-full md:max-w-[520px] md:h-full overflow-hidden">
-          <img
-            src={SPLASH_BG_SRC}
-            alt=""
-            aria-hidden="true"
-            className="w-full h-full object-cover object-center"
-          />
-          {/* Soft edge blending on wider viewports */}
-          <div
-            className="hidden md:block absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(90deg, #040914 0%, transparent 12%, transparent 88%, #040914 100%)'
-            }}
-          />
-        </div>
-      </div>
 
       {/* Subtle contrast overlay so the logo and progress bar stay clearly legible */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 45%, rgba(4, 9, 20, 0.55) 0%, rgba(4, 9, 20, 0.35) 55%, rgba(4, 9, 20, 0.72) 100%)'
+            'radial-gradient(circle at 50% 45%, rgba(4, 9, 20, 0.45) 0%, rgba(4, 9, 20, 0.30) 55%, rgba(4, 9, 20, 0.65) 100%)'
         }}
       />
 
