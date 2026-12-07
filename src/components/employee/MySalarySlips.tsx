@@ -63,7 +63,8 @@ import {
   calculateBaseIrrf,
   PayrollTotals,
   deduplicateSlipItems,
-  getMonthDaysReference
+  getMonthDaysReference,
+  calcularFerias2026
 } from '../../lib/payrollRubrics';
 import { motion, AnimatePresence } from 'motion/react';
 import { createNotification } from '../../lib/notifications';
@@ -210,6 +211,9 @@ export default function MySalarySlips() {
     acquisitionStart: '',
     acquisitionEnd: '',
     vacationSalary: 2500,
+    diasFerias: 30,
+    venderAbono10Dias: false,
+    numeroDependentes: 0,
     hasConstitutionalThird: true,
     autoCalculateTaxes: true
   });
@@ -634,6 +638,9 @@ export default function MySalarySlips() {
       acquisitionStart: '',
       acquisitionEnd: '',
       vacationSalary: empSalary,
+      diasFerias: 30,
+      venderAbono10Dias: false,
+      numeroDependentes: 0,
       hasConstitutionalThird: true,
       autoCalculateTaxes: true
     });
@@ -1081,35 +1088,48 @@ export default function MySalarySlips() {
     
     if (isVacation) {
       const vacationSalary = Number(newSlipForm.vacationSalary || newSlipForm.baseSalary || 2500);
-      const constThird = newSlipForm.hasConstitutionalThird ? Number((vacationSalary / 3).toFixed(2)) : 0;
-      const extraAdditions = newSlipItems.filter(it => it.type === 'addition' && it.code !== '0220' && it.code !== '0221');
+      const diasFerias = Math.max(1, Math.min(30, Number(newSlipForm.diasFerias) || 30));
+      const venderAbono10Dias = Boolean(newSlipForm.venderAbono10Dias);
+      const numeroDependentes = Math.max(0, Math.floor(Number(newSlipForm.numeroDependentes) || 0));
+
+      const extraAdditions = newSlipItems.filter(
+        it => it.type === 'addition' && !['0220', '0221', '0222', '0223', '8781'].includes(it.code || '')
+      );
       const extraAdditionsSum = extraAdditions.reduce((acc, cur) => acc + cur.amount, 0);
-      const totalAdditions = vacationSalary + constThird + extraAdditionsSum;
-      
-      const inss = Number(calculateInss(totalAdditions).inss.toFixed(2));
-      const baseIrrfVal = calculateBaseIrrf(totalAdditions, inss);
-      const autoIrrf = calculateIrrf(baseIrrfVal);
-      const irpf = Number(autoIrrf.irrf.toFixed(2));
+
+      const resultado = calcularFerias2026(
+        vacationSalary,
+        diasFerias,
+        venderAbono10Dias,
+        numeroDependentes,
+        extraAdditionsSum
+      );
 
       const taxes: any[] = [
-        { name: 'INSS s/ Férias', amount: inss, type: 'deduction', code: '0910', reference: calculateInss(totalAdditions).effectiveRate },
-        ...(irpf > 0 ? [{ name: 'IRPF s/ Férias', amount: irpf, type: 'deduction', code: '0514', reference: autoIrrf.faixa }] : [])
+        { name: 'INSS s/ Férias', amount: resultado.descontoInss, type: 'deduction', code: '0910', reference: '2026' },
+        ...(resultado.descontoIrrf > 0 ? [{ name: 'IRPF s/ Férias', amount: resultado.descontoIrrf, type: 'deduction', code: '0514', reference: '2026' }] : [])
       ];
-      extraAdditions.forEach(a => taxes.push({ name: a.description, amount: a.amount, type: 'addition', code: a.code, reference: a.reference }));
 
-      const discounts = newSlipItems.filter(it => it.type === 'deduction' && it.code !== '0910' && it.code !== '0514');
+      const discounts = newSlipItems.filter(it => it.type === 'deduction' && !['0910', '0514', '998', '508'].includes(it.code || ''));
       discounts.forEach(d => taxes.push({ name: d.description, amount: d.amount, type: 'deduction', code: d.code, reference: d.reference }));
 
-      const totalDeductions = inss + (irpf > 0 ? irpf : 0) + discounts.reduce((acc, cur) => acc + cur.amount, 0);
-      const netSalary = Math.max(0, totalAdditions - totalDeductions);
+      const discountsSum = discounts.reduce((acc, cur) => acc + cur.amount, 0);
+      const totalDeductions = Number((resultado.descontoInss + resultado.descontoIrrf + discountsSum).toFixed(2));
+      const netSalary = Math.max(0, Number((resultado.totalLiquido - discountsSum).toFixed(2)));
 
       return {
         baseSalary: vacationSalary,
         vacationSalary,
-        constThird,
+        valorFerias: resultado.valorFerias,
+        constThird: resultado.tercoFerias,
+        tercoFerias: resultado.tercoFerias,
+        valorAbono: resultado.valorAbono,
+        tercoAbono: resultado.tercoAbono,
+        diasGozados: resultado.diasGozados,
+        diasVendidos: resultado.diasVendidos,
         taxes,
         discounts: discounts.map(d => ({ name: d.description, amount: d.amount })),
-        totalAdditions,
+        totalAdditions: resultado.totalBruto,
         totalDeductions,
         netSalary,
         isVacation: true,
@@ -1117,12 +1137,12 @@ export default function MySalarySlips() {
         vacationEnd: newSlipForm.vacationEnd,
         acquisitionStart: newSlipForm.acquisitionStart,
         acquisitionEnd: newSlipForm.acquisitionEnd,
-        hasConstitutionalThird: newSlipForm.hasConstitutionalThird,
-        salContrInss: totalAdditions,
-        baseFgts: totalAdditions,
-        fgtsMes: Number((totalAdditions * 0.08).toFixed(2)),
-        baseIrrf: baseIrrfVal,
-        faixaIrrf: autoIrrf.faixa,
+        hasConstitutionalThird: true,
+        salContrInss: resultado.baseBrutaTributavel,
+        baseFgts: resultado.baseBrutaTributavel,
+        fgtsMes: Number((resultado.baseBrutaTributavel * 0.08).toFixed(2)),
+        baseIrrf: resultado.baseBrutaTributavel,
+        faixaIrrf: resultado.descontoIrrf > 0 ? '2026' : 'ISENTO',
         items: newSlipItems
       };
     } else {
@@ -1378,50 +1398,67 @@ export default function MySalarySlips() {
 
       if (isVacation) {
         const vacationSalary = Number(newSlipForm.vacationSalary || newSlipForm.baseSalary || 2500);
-        const constThird = newSlipForm.hasConstitutionalThird ? Number((vacationSalary / 3).toFixed(2)) : 0;
-        const extraAdditions = newSlipItems.filter(it => it.type === 'addition' && it.code !== '0220' && it.code !== '0221');
-        const totalAdditions = vacationSalary + constThird + extraAdditions.reduce((acc, cur) => acc + cur.amount, 0);
+        const diasFerias = Math.max(1, Math.min(30, Number(newSlipForm.diasFerias) || 30));
+        const venderAbono10Dias = Boolean(newSlipForm.venderAbono10Dias);
+        const numeroDependentes = Math.max(0, Math.floor(Number(newSlipForm.numeroDependentes) || 0));
 
-        const inss = Number(calculateInss(totalAdditions).inss.toFixed(2));
-        const baseIrrfVal = calculateBaseIrrf(totalAdditions, inss);
-        const autoIrrf = calculateIrrf(baseIrrfVal);
-        const irpf = Number(autoIrrf.irrf.toFixed(2));
+        const extraAdditions = newSlipItems.filter(
+          it => it.type === 'addition' && !['0220', '0221', '0222', '0223', '8781'].includes(it.code || '')
+        );
+        const extraAdditionsSum = extraAdditions.reduce((acc, cur) => acc + cur.amount, 0);
+
+        const resultado = calcularFerias2026(
+          vacationSalary,
+          diasFerias,
+          venderAbono10Dias,
+          numeroDependentes,
+          extraAdditionsSum
+        );
+
+        const customDiscounts = newSlipItems.filter(
+          it => it.type === 'deduction' && !['0910', '0514', '998', '508'].includes(it.code || '')
+        );
 
         const rawVacationItems: SalarySlipLineItem[] = [
-          { id: 'vac-1', code: '0220', description: 'VALOR DAS FÉRIAS (GOZO)', reference: '30 Dias', type: 'addition', amount: vacationSalary },
-          ...(newSlipForm.hasConstitutionalThird ? [{ id: 'vac-2', code: '0221', description: 'TERÇO CONSTITUCIONAL DE FÉRIAS (1/3)', reference: '33,33%', type: 'addition' as const, amount: constThird }] : []),
-          ...extraAdditions,
-          { id: 'vac-inss', code: '0910', description: 'INSS S/ FÉRIAS', reference: calculateInss(totalAdditions).effectiveRate, type: 'deduction' as const, amount: inss },
-          ...(irpf > 0 ? [{ id: 'vac-irpf', code: '0514', description: 'IRPF S/ FÉRIAS', reference: autoIrrf.faixa, type: 'deduction' as const, amount: irpf }] : []),
-          ...newSlipItems.filter(it => it.type === 'deduction' && it.code !== '0910' && it.code !== '0514')
+          { id: 'vac-1', code: '0220', description: `VALOR DAS FÉRIAS (${resultado.diasGozados} DIAS)`, reference: `${resultado.diasGozados} Dias`, type: 'addition', amount: resultado.valorFerias },
+          { id: 'vac-2', code: '0221', description: 'TERÇO CONSTITUCIONAL DE FÉRIAS (1/3)', reference: '33,33%', type: 'addition', amount: resultado.tercoFerias },
+          ...(resultado.diasVendidos > 0 ? [
+            { id: 'vac-abono', code: '0222', description: 'ABONO PECUNIÁRIO DE FÉRIAS (ISENTO)', reference: `${resultado.diasVendidos} Dias`, type: 'addition' as const, amount: resultado.valorAbono },
+            { id: 'vac-terco-abono', code: '0223', description: '1/3 DO ABONO PECUNIÁRIO (ISENTO)', reference: '33,33%', type: 'addition' as const, amount: resultado.tercoAbono }
+          ] : []),
+          ...extraAdditions.map(a => ({ ...a, type: 'info' as const, description: `${a.description} (INCLUSO NA BASE)` })),
+          { id: 'vac-inss', code: '0910', description: 'INSS S/ FÉRIAS (TABELA 2026)', reference: '2026', type: 'deduction' as const, amount: resultado.descontoInss },
+          ...(resultado.descontoIrrf > 0 ? [{ id: 'vac-irpf', code: '0514', description: 'IRPF S/ FÉRIAS (TABELA 2026)', reference: '2026', type: 'deduction' as const, amount: resultado.descontoIrrf }] : []),
+          ...customDiscounts
         ];
 
         const vacationItems = deduplicateSlipItems(rawVacationItems);
-        const totalDeductions = vacationItems.filter(it => it.type === 'deduction').reduce((acc, cur) => acc + cur.amount, 0);
-        const netSalary = Math.max(0, totalAdditions - totalDeductions);
+        const customDiscountsSum = customDiscounts.reduce((acc, cur) => acc + cur.amount, 0);
+        const totalDeductions = Number((resultado.descontoInss + resultado.descontoIrrf + customDiscountsSum).toFixed(2));
+        const netSalary = Math.max(0, Number((resultado.totalLiquido - customDiscountsSum).toFixed(2)));
 
         slipData = {
           userId: selectedAdminEmployee.id,
           month: Number(newSlipForm.month),
           year: Number(newSlipForm.year),
           baseSalary: vacationSalary,
-          totalAdditions: Number(totalAdditions.toFixed(2)),
-          totalDeductions: Number(totalDeductions.toFixed(2)),
-          netSalary: Number(netSalary.toFixed(2)),
-          salContrInss: Number(totalAdditions.toFixed(2)),
-          baseFgts: Number(totalAdditions.toFixed(2)),
-          fgtsMes: Number((totalAdditions * 0.08).toFixed(2)),
-          baseIrrf: baseIrrfVal,
-          faixaIrrf: autoIrrf.faixa,
+          totalAdditions: resultado.totalBruto,
+          totalDeductions,
+          netSalary,
+          salContrInss: resultado.baseBrutaTributavel,
+          baseFgts: resultado.baseBrutaTributavel,
+          fgtsMes: Number((resultado.baseBrutaTributavel * 0.08).toFixed(2)),
+          baseIrrf: resultado.baseBrutaTributavel,
+          faixaIrrf: resultado.descontoIrrf > 0 ? '2026' : 'ISENTO',
           items: vacationItems,
-          taxes: vacationItems.map(it => ({
+          taxes: vacationItems.filter(it => it.type !== 'info').map(it => ({
             name: it.description,
             amount: it.amount,
             type: it.type,
             code: it.code,
             reference: it.reference
           })),
-          discounts: vacationItems.filter(it => it.type === 'deduction').map(it => ({
+          discounts: customDiscounts.map(it => ({
             name: it.description,
             amount: it.amount,
             code: it.code,
@@ -1436,8 +1473,21 @@ export default function MySalarySlips() {
           vacationEnd: newSlipForm.vacationEnd || '',
           acquisitionStart: newSlipForm.acquisitionStart || '',
           acquisitionEnd: newSlipForm.acquisitionEnd || '',
-          vacationSalary: vacationSalary,
-          hasConstitutionalThird: newSlipForm.hasConstitutionalThird
+          vacationSalary,
+          diasFerias,
+          diasGozados: resultado.diasGozados,
+          diasVendidos: resultado.diasVendidos,
+          venderAbono10Dias,
+          numeroDependentes,
+          mediaAdicionais: extraAdditionsSum,
+          valorFerias: resultado.valorFerias,
+          tercoFerias: resultado.tercoFerias,
+          valorAbono: resultado.valorAbono,
+          tercoAbono: resultado.tercoAbono,
+          baseBrutaTributavel: resultado.baseBrutaTributavel,
+          totalBruto: resultado.totalBruto,
+          hasConstitutionalThird: true,
+          calculatorVersion: '2026'
         };
       } else {
         const targetDaysRef = getMonthDaysReference(newSlipForm.month, newSlipForm.year);
@@ -3146,14 +3196,39 @@ export default function MySalarySlips() {
                         />
                       </div>
 
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase">Dias de Férias</label>
+                          <input 
+                            type="number"
+                            min={1}
+                            max={30}
+                            value={newSlipForm.diasFerias}
+                            onChange={(e) => setNewSlipForm({ ...newSlipForm, diasFerias: Math.max(1, Math.min(30, Number(e.target.value) || 30)) })}
+                            className="w-full text-xs font-bold bg-white rounded-xl px-3 py-2 text-slate-705 border border-slate-205 focus:ring-2 focus:ring-blue-105"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase">Dependentes (IRRF)</label>
+                          <input 
+                            type="number"
+                            min={0}
+                            max={20}
+                            value={newSlipForm.numeroDependentes}
+                            onChange={(e) => setNewSlipForm({ ...newSlipForm, numeroDependentes: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                            className="w-full text-xs font-bold bg-white rounded-xl px-3 py-2 text-slate-705 border border-slate-205 focus:ring-2 focus:ring-blue-105"
+                          />
+                        </div>
+                      </div>
+
                       <label className="flex items-center gap-2 select-none cursor-pointer mt-2 text-xs font-bold text-slate-700">
                         <input 
                           type="checkbox"
-                          checked={newSlipForm.hasConstitutionalThird}
-                          onChange={(e) => setNewSlipForm({ ...newSlipForm, hasConstitutionalThird: e.target.checked })}
+                          checked={newSlipForm.venderAbono10Dias}
+                          onChange={(e) => setNewSlipForm({ ...newSlipForm, venderAbono10Dias: e.target.checked })}
                           className="rounded text-blue-600 focus:ring-0 w-4 h-4 cursor-pointer text-xs"
                         />
-                        Adicionar 1/3 (Terço Constitucional CLT)
+                        Vender 10 dias (Abono Pecuniário + 1/3 isentos de INSS/IRRF)
                       </label>
                     </div>
                   ) : (
@@ -3500,32 +3575,39 @@ export default function MySalarySlips() {
                                 <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950">
                                   <div className="col-span-1 text-center font-bold text-zinc-700">0220</div>
                                   <div className="col-span-5 uppercase pl-3">VALOR DAS FÉRIAS (GOZO)</div>
-                                  <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">30 Dias</div>
-                                  <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.vacationSalary || 0)}</div>
+                                  <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">{previewCalc.diasGozados || 30} Dias</div>
+                                  <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.valorFerias ?? previewCalc.vacationSalary ?? 0)}</div>
                                   <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
                                 </div>
 
-                                {previewCalc.hasConstitutionalThird && (
-                                  <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950">
-                                    <div className="col-span-1 text-center font-bold text-zinc-700">0221</div>
-                                    <div className="col-span-5 uppercase pl-3">TERÇO CONSTITUCIONAL DE FÉRIAS (1/3)</div>
-                                    <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">33,33%</div>
-                                    <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.constThird || 0)}</div>
-                                    <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
-                                  </div>
+                                <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950">
+                                  <div className="col-span-1 text-center font-bold text-zinc-700">0221</div>
+                                  <div className="col-span-5 uppercase pl-3">TERÇO CONSTITUCIONAL DE FÉRIAS (1/3)</div>
+                                  <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">33,33%</div>
+                                  <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.tercoFerias ?? previewCalc.constThird ?? 0)}</div>
+                                  <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
+                                </div>
+
+                                {(previewCalc.diasVendidos || 0) > 0 && (
+                                  <>
+                                    <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950">
+                                      <div className="col-span-1 text-center font-bold text-zinc-700">0222</div>
+                                      <div className="col-span-5 uppercase pl-3">ABONO PECUNIÁRIO DE FÉRIAS (ISENTO)</div>
+                                      <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">{previewCalc.diasVendidos} Dias</div>
+                                      <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.valorAbono || 0)}</div>
+                                      <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
+                                    </div>
+                                    <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950">
+                                      <div className="col-span-1 text-center font-bold text-zinc-700">0223</div>
+                                      <div className="col-span-5 uppercase pl-3">1/3 DO ABONO PECUNIÁRIO (ISENTO)</div>
+                                      <div className="col-span-2 text-right text-zinc-800 pr-3 font-bold">33,33%</div>
+                                      <div className="col-span-2 text-right font-black pr-3">{formatNumber(previewCalc.tercoAbono || 0)}</div>
+                                      <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
+                                    </div>
+                                  </>
                                 )}
 
-                                {previewCalc.taxes.filter(t => t.type === 'addition').map((a, idx) => (
-                                  <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950" key={`prev-vac-add-${idx}`}>
-                                    <div className="col-span-1 text-center font-bold text-zinc-700">0205</div>
-                                    <div className="col-span-5 uppercase pl-3 truncate">{a.name}</div>
-                                    <div className="col-span-2 text-right text-zinc-800 pr-3">-</div>
-                                    <div className="col-span-2 text-right font-black pr-3">{formatNumber(a.amount)}</div>
-                                    <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
-                                  </div>
-                                ))}
-
-                                {previewCalc.taxes.filter(t => t.type === 'deduction').map((t, idx) => {
+                                {previewCalc.taxes.filter(t => t.type === 'deduction' && (t.name.toUpperCase().includes('INSS') || t.name.toUpperCase().includes('IRPF'))).map((t, idx) => {
                                   const isINSS = t.name.toUpperCase().includes('INSS');
                                   return (
                                     <div className="grid grid-cols-12 px-1 py-0.5 text-zinc-950" key={`prev-vac-ded-${idx}`}>
@@ -3533,7 +3615,7 @@ export default function MySalarySlips() {
                                         {isINSS ? '0910' : '0514'}
                                       </div>
                                       <div className="col-span-5 uppercase pl-3 truncate">{t.name}</div>
-                                      <div className="col-span-2 text-right text-zinc-800 pr-3">-</div>
+                                      <div className="col-span-2 text-right text-zinc-800 pr-3">2026</div>
                                       <div className="col-span-2 text-right text-zinc-300 pr-3">-</div>
                                       <div className="col-span-2 text-right font-black text-red-650 pr-3">{formatNumber(t.amount)}</div>
                                     </div>

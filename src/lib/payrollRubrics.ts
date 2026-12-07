@@ -360,3 +360,124 @@ export function deduplicateSlipItems(items: SalarySlipLineItem[]): SalarySlipLin
   return Array.from(map.values());
 }
 
+// ============================================================================
+// CALCULADORA OFICIAL DE FÉRIAS 2026 (TABELAS INSS & IRRF VIGENTES EM 2026)
+// ============================================================================
+
+export interface ResultadoFerias {
+  diasGozados: number;
+  diasVendidos: number;
+  valorFerias: number;
+  tercoFerias: number;
+  valorAbono: number;
+  tercoAbono: number;
+  baseBrutaTributavel: number;
+  totalBruto: number;
+  descontoInss: number;
+  descontoIrrf: number;
+  totalLiquido: number;
+}
+
+const TABELA_INSS_2026 = [
+  { limite: 1621.00, aliquota: 0.075, deducao: 0.00 },
+  { limite: 2902.84, aliquota: 0.090, deducao: 24.32 },
+  { limite: 4354.27, aliquota: 0.120, deducao: 111.40 },
+  { limite: 8475.55, aliquota: 0.140, deducao: 198.49 },
+];
+
+const TETO_INSS_2026 = 988.09;
+
+const TABELA_IRRF_2026 = [
+  { limite: 2428.80, aliquota: 0.000, deducao: 0.00 },
+  { limite: 2826.65, aliquota: 0.075, deducao: 182.16 },
+  { limite: 3751.05, aliquota: 0.150, deducao: 394.16 },
+  { limite: 4664.68, aliquota: 0.225, deducao: 675.49 },
+  { limite: Infinity, aliquota: 0.275, deducao: 908.73 },
+];
+
+const DEDUCAO_DEPENDENTE_2026 = 189.59;
+const DESCONTO_SIMPLIFICADO_IRRF_2026 = 607.20;
+
+const arredondar = (valor: number): number => Math.round(valor * 100) / 100;
+
+export function calcularInss2026(baseTributavel: number): number {
+  if (baseTributavel <= 0) return 0;
+  if (baseTributavel > 8475.55) return TETO_INSS_2026;
+
+  const faixa = TABELA_INSS_2026.find((f) => baseTributavel <= f.limite);
+  if (!faixa) return TETO_INSS_2026;
+
+  const inss = baseTributavel * faixa.aliquota - faixa.deducao;
+  return arredondar(Math.max(0, inss));
+}
+
+export function calcularIrrf2026(
+  baseBrutaTributavel: number,
+  descontoInss: number,
+  numeroDependentes: number = 0
+): number {
+  if (baseBrutaTributavel <= 5000.00) return 0;
+
+  const deducaoLegal = descontoInss + numeroDependentes * DEDUCAO_DEPENDENTE_2026;
+  const maiorDeducao = Math.max(deducaoLegal, DESCONTO_SIMPLIFICADO_IRRF_2026);
+  const baseCalculoIrrf = Math.max(0, baseBrutaTributavel - maiorDeducao);
+
+  const faixa = TABELA_IRRF_2026.find((f) => baseCalculoIrrf <= f.limite);
+  if (!faixa || faixa.aliquota === 0) return 0;
+
+  let irrf = baseCalculoIrrf * faixa.aliquota - faixa.deducao;
+
+  // Regra do redutor gradual vigente em 2026 (entre R$ 5.000,01 e R$ 7.350,00)
+  if (baseBrutaTributavel <= 7350.00) {
+    const redutor = Math.max(0, 978.62 - 0.133145 * baseBrutaTributavel);
+    irrf = Math.max(0, irrf - redutor);
+  }
+
+  return arredondar(irrf);
+}
+
+export function calcularFerias2026(
+  salarioBruto: number,
+  diasFerias: number = 30,
+  venderAbono10Dias: boolean = false,
+  numeroDependentes: number = 0,
+  mediaAdicionais: number = 0
+): ResultadoFerias {
+  const remuneracaoBase = salarioBruto + mediaAdicionais;
+  const diasVendidos = venderAbono10Dias ? 10 : 0;
+  const diasGozados = venderAbono10Dias ? Math.max(0, diasFerias - 10) : diasFerias;
+
+  const valorFerias = arredondar((remuneracaoBase / 30) * diasGozados);
+  const tercoFerias = arredondar(valorFerias / 3);
+
+  const valorAbono = arredondar((remuneracaoBase / 30) * diasVendidos);
+  const tercoAbono = arredondar(valorAbono / 3);
+
+  // Abono pecuniário e 1/3 do abono são isentos de INSS e IRRF
+  const baseBrutaTributavel = arredondar(valorFerias + tercoFerias);
+  const totalBruto = arredondar(baseBrutaTributavel + valorAbono + tercoAbono);
+
+  const descontoInss = calcularInss2026(baseBrutaTributavel);
+  const descontoIrrf = calcularIrrf2026(
+    baseBrutaTributavel,
+    descontoInss,
+    numeroDependentes
+  );
+
+  const totalLiquido = arredondar(totalBruto - descontoInss - descontoIrrf);
+
+  return {
+    diasGozados,
+    diasVendidos,
+    valorFerias,
+    tercoFerias,
+    valorAbono,
+    tercoAbono,
+    baseBrutaTributavel,
+    totalBruto,
+    descontoInss,
+    descontoIrrf,
+    totalLiquido,
+  };
+}
+
