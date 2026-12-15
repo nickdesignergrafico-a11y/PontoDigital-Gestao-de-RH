@@ -8,9 +8,10 @@ import {
   onSnapshot, 
   doc, 
   updateDoc, 
-  writeBatch 
+  writeBatch,
+  getDocs
 } from 'firebase/firestore';
-import { Notification as DbNotification } from '../../types';
+import { Notification as DbNotification, User } from '../../types';
 import { 
   Bell, 
   BellRing, 
@@ -27,7 +28,10 @@ import {
   X,
   Filter,
   Check,
-  RotateCcw
+  RotateCcw,
+  Megaphone,
+  Users,
+  Volume2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
@@ -40,8 +44,11 @@ import {
   deleteAllNotifications, 
   requestAndSaveFCMToken, 
   sendTestPush,
-  requestNotificationPermission
+  createNotification,
+  createBulkNotifications,
+  NotificationType
 } from '../../lib/notifications';
+import { playMessageAlertSound } from '../../lib/soundAlert';
 import { useAppBadge } from '../../hooks/useAppBadge';
 
 interface EmployeeNotificationsProps {
@@ -61,6 +68,14 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
   );
   const [pushLoading, setPushLoading] = useState(false);
   const [testPushLoading, setTestPushLoading] = useState(false);
+
+  // Admin: formulário de envio de mensagens/comunicados para colaboradores
+  const [employees, setEmployees] = useState<User[]>([]);
+  const [targetRecipient, setTargetRecipient] = useState<string>('all');
+  const [composeTitle, setComposeTitle] = useState('');
+  const [composeMessage, setComposeMessage] = useState('');
+  const [composeType, setComposeType] = useState<NotificationType>('info');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -94,9 +109,61 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
     return () => unsubscribe();
   }, [user?.uid]);
 
+  // Carrega lista de colaboradores caso usuário seja administrador
+  useEffect(() => {
+    if (user?.role !== 'admin') return;
+    const loadEmployees = async () => {
+      try {
+        const snap = await getDocs(collection(db, 'users'));
+        const list = snap.docs
+          .map(d => ({ uid: d.id, ...d.data() } as User))
+          .filter(u => u.uid !== user.uid && u.active !== false)
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        setEmployees(list);
+      } catch (err) {
+        console.error('Erro ao buscar colaboradores para comunicado:', err);
+      }
+    };
+    loadEmployees();
+  }, [user?.role, user?.uid]);
+
   const showFeedback = (text: string, type: 'success' | 'error' = 'success') => {
     setActionMessage({ text, type });
     setTimeout(() => setActionMessage(null), 3500);
+  };
+
+  // Admin: envia mensagem direta ou comunicado para todos os colaboradores
+  const handleSendCompanyMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (user?.role !== 'admin' || !composeTitle.trim() || !composeMessage.trim()) return;
+
+    setSendingBroadcast(true);
+    try {
+      const title = composeTitle.trim();
+      const body = composeMessage.trim();
+
+      if (targetRecipient === 'all') {
+        const targetIds = employees.map(emp => emp.uid).filter(Boolean);
+        if (targetIds.length === 0) {
+          showFeedback('Nenhum colaborador ativo encontrado.', 'error');
+          setSendingBroadcast(false);
+          return;
+        }
+        await createBulkNotifications(targetIds, title, body, composeType, 'notifications');
+        showFeedback(`Mensagem enviada para ${targetIds.length} colaborador(es)!`);
+      } else {
+        await createNotification(targetRecipient, title, body, composeType, 'notifications');
+        const empName = employees.find(emp => emp.uid === targetRecipient)?.name || 'colaborador';
+        showFeedback(`Mensagem enviada para ${empName}!`);
+      }
+
+      setComposeTitle('');
+      setComposeMessage('');
+    } catch (err: any) {
+      showFeedback(err?.message || 'Erro ao enviar mensagem.', 'error');
+    } finally {
+      setSendingBroadcast(false);
+    }
   };
 
   // Ativar notificações push no aparelho
@@ -104,12 +171,13 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
     if (!user?.uid) return;
     setPushLoading(true);
     try {
+      playMessageAlertSound(true);
       const token = await requestAndSaveFCMToken(user.uid);
       const perm = typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied';
       setPushStatus(perm);
 
       if (token) {
-        showFeedback("Notificações Push ativadas com sucesso neste aparelho!");
+        showFeedback("Notificações Push e alerta sonoro ativados neste aparelho!");
       } else if (perm === 'granted') {
         showFeedback("Permissão concedida pelo navegador!");
       } else if (perm === 'denied') {
@@ -127,6 +195,7 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
     if (!user?.uid) return;
     setTestPushLoading(true);
     try {
+      playMessageAlertSound(true);
       const result = await sendTestPush(user.uid);
       if (result.success) {
         showFeedback(result.message || "Notificação de teste enviada!");
@@ -349,15 +418,113 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
                 onClick={handleTestPush}
                 disabled={testPushLoading}
                 className="w-full bg-slate-200 hover:bg-slate-300 active:scale-95 text-slate-800 text-xs font-bold px-3 py-2 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                title="Dispara um push de teste para confirmar que o seu celular está recebendo"
+                title="Dispara um alerta sonoro e push de teste para confirmar que o celular está recebendo"
               >
-                <Send className="w-3.5 h-3.5 text-blue-600" />
-                <span>{testPushLoading ? 'Enviando...' : 'Testar Notificação'}</span>
+                <Volume2 className="w-3.5 h-3.5 text-blue-600" />
+                <span>{testPushLoading ? 'Enviando...' : 'Testar Som & Push'}</span>
               </button>
             )}
           </div>
         </div>
       </div>
+
+      {/* Formulário Admin: Enviar Mensagem / Comunicado da Empresa */}
+      {user?.role === 'admin' && (
+        <form
+          onSubmit={handleSendCompanyMessage}
+          className="bg-white rounded-3xl p-6 shadow-sm border border-blue-200/70 space-y-4"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <Megaphone className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">Enviar Mensagem da Empresa</h2>
+              <p className="text-xs text-slate-500">
+                Dispara alerta sonoro, notificação com a tela desligada e atualiza o contador no ícone do app do colaborador.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Destinatário
+              </label>
+              <div className="relative">
+                <Users className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
+                <select
+                  value={targetRecipient}
+                  onChange={(e) => setTargetRecipient(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="all">Todos os Colaboradores ({employees.length})</option>
+                  {employees.map((emp) => (
+                    <option key={emp.uid} value={emp.uid}>
+                      {emp.name} {emp.department ? `(${emp.department})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Categoria do Aviso
+              </label>
+              <select
+                value={composeType}
+                onChange={(e) => setComposeType(e.target.value as NotificationType)}
+                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="info">Informativo da Empresa</option>
+                <option value="warning">Aviso RH / Importante</option>
+                <option value="success">Concluído / Liberação</option>
+                <option value="error">Urgente / Atenção</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Título da Mensagem
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="Ex: Comunicado de Escala / Holerite Disponível"
+              value={composeTitle}
+              onChange={(e) => setComposeTitle(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Conteúdo da Mensagem
+            </label>
+            <textarea
+              required
+              rows={3}
+              placeholder="Digite a mensagem que o colaborador receberá com alerta sonoro..."
+              value={composeMessage}
+              onChange={(e) => setComposeMessage(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+            />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={sendingBroadcast}
+              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-600/20 flex items-center gap-2 transition-all cursor-pointer active:scale-95"
+            >
+              <Send className="w-4 h-4" />
+              <span>{sendingBroadcast ? 'Enviando...' : 'Enviar Mensagem & Disparar Alerta'}</span>
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Tabs & Toolbar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 bg-white p-3 md:p-4 rounded-2xl border border-slate-200/80 shadow-sm">

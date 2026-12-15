@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { auth, db } from '../../lib/firebase';
 import { signOut } from 'firebase/auth';
@@ -29,7 +29,8 @@ import {
   User as UserIcon,
   RefreshCw,
   UserCheck,
-  Bell
+  Bell,
+  Volume2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
@@ -62,6 +63,13 @@ import OccurrenceBook from '../occurrences/OccurrenceBook';
 import ShiftBook from '../occurrences/ShiftBook';
 import SignedTimecards from '../employee/SignedTimecards';
 import { useAppBadge } from '../../hooks/useAppBadge';
+import { initAudioUnlock, playMessageAlertSound } from '../../lib/soundAlert';
+import {
+  syncExistingFCMToken,
+  listenToForegroundFCM,
+  sendBrowserNotification,
+  requestAndSaveFCMToken
+} from '../../lib/notifications';
 
 type View = 'home' | 'users' | 'punch' | 'requests' | 'payroll' | 'reports' | 'orders' | 'config' | 'timecard' | 'benefits' | 'chat' | 'timecard_receipts' | 'benefit_receipts' | 'admin_vacations' | 'occurrences' | 'signed_timecards' | 'shift_book' | 'service_posts' | 'blank_timecard' | 'profile' | 'notifications';
 
@@ -111,12 +119,90 @@ export default function Dashboard() {
   // Mantém o contador do ícone do aplicativo sempre sincronizado
   useAppBadge(pendingNotificationsCount);
 
+  // Permissão de Push & Som (alerta com tela desligada)
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'granted'
+  );
+  const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
+  const [enablingNotifs, setEnablingNotifs] = useState(false);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+
   // PWA states
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstallable, setIsInstallable] = useState(false);
   const [showPwaModal, setShowPwaModal] = useState(false);
 
   const isAdmin = user?.role === 'admin';
+
+  // Desbloqueia áudio no primeiro toque e escuta mensagens do Service Worker
+  useEffect(() => {
+    const cleanupAudio = initAudioUnlock();
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'PUSH_RECEIVED') {
+        playMessageAlertSound();
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      cleanupAudio();
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, []);
+
+  // Sincroniza token FCM no login e escuta pushes em primeiro plano
+  useEffect(() => {
+    if (!user?.uid) return;
+    let unsubscribeForeground: (() => void) | undefined;
+    let isMounted = true;
+
+    syncExistingFCMToken(user.uid).catch(() => {});
+
+    listenToForegroundFCM((payload) => {
+      if (!isMounted) return;
+      const title = payload?.data?.title || payload?.notification?.title;
+      const body = payload?.data?.body || payload?.notification?.body;
+      const link = payload?.data?.link;
+      if (title && body) {
+        sendBrowserNotification(title, body, link);
+      } else {
+        playMessageAlertSound();
+      }
+    }).then((unsub) => {
+      if (isMounted) {
+        unsubscribeForeground = unsub;
+      } else if (typeof unsub === 'function') {
+        unsub();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      if (unsubscribeForeground) unsubscribeForeground();
+    };
+  }, [user?.uid]);
+
+  const handleEnableSoundAndPush = async () => {
+    if (!user?.uid) return;
+    setEnablingNotifs(true);
+    try {
+      playMessageAlertSound(true);
+      await requestAndSaveFCMToken(user.uid);
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        setNotifPermission(Notification.permission);
+      }
+    } catch (err) {
+      console.error('Erro ao ativar alertas:', err);
+    } finally {
+      setEnablingNotifs(false);
+    }
+  };
 
   // Listen to PWA install event
   useEffect(() => {
@@ -191,7 +277,9 @@ export default function Dashboard() {
       return;
     }
 
-    // Escuta notificações não lidas para o contador de mensagens no ícone do app
+    // Escuta notificações não lidas para o contador de mensagens no ícone do app e alerta sonoro
+    seenNotifIdsRef.current.clear();
+    let isFirstNotifsLoad = true;
     const notifsQuery = query(
       collection(db, 'notifications'),
       where('userId', '==', user.uid),
@@ -199,6 +287,24 @@ export default function Dashboard() {
     );
     const unsubscribeNotifs = onSnapshot(notifsQuery, (snapshot) => {
       setPendingNotificationsCount(snapshot.size);
+
+      if (isFirstNotifsLoad) {
+        snapshot.docs.forEach((d) => seenNotifIdsRef.current.add(d.id));
+        isFirstNotifsLoad = false;
+        return;
+      }
+
+      snapshot.docChanges().forEach((change) => {
+        if (change.type === 'added' && !seenNotifIdsRef.current.has(change.doc.id)) {
+          seenNotifIdsRef.current.add(change.doc.id);
+          const data = change.doc.data() as { title?: string; message?: string; link?: string };
+          sendBrowserNotification(
+            data.title || 'Nova Mensagem da Empresa',
+            data.message || 'Você recebeu uma nova notificação.',
+            data.link
+          );
+        }
+      });
     }, (error) => {
       console.error("Error listening to unread notifications:", error);
     });
@@ -609,6 +715,41 @@ export default function Dashboard() {
           <div className="hidden md:flex justify-end mb-6">
             <NotificationTray onNavigate={setCurrentView} />
           </div>
+
+          {notifPermission !== 'granted' && !notifBannerDismissed && (
+            <div className="mb-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl p-3.5 md:p-4 shadow-lg shadow-blue-600/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                  <Volume2 className="w-5 h-5 text-white animate-pulse" />
+                </div>
+                <div>
+                  <p className="font-bold text-sm leading-tight">
+                    Ativar Alerta Sonoro & Contador no Ícone
+                  </p>
+                  <p className="text-xs text-blue-100 mt-0.5">
+                    Receba mensagens da empresa com som mesmo quando a tela do celular estiver desligada.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
+                <button
+                  onClick={handleEnableSoundAndPush}
+                  disabled={enablingNotifs}
+                  className="px-4 py-2 bg-white text-blue-700 hover:bg-blue-50 font-bold text-xs rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  {enablingNotifs ? 'Ativando...' : 'Ativar Alertas'}
+                </button>
+                <button
+                  onClick={() => setNotifBannerDismissed(true)}
+                  className="p-2 text-blue-100 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+                  title="Dispensar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {renderView()}
         </div>
       </main>

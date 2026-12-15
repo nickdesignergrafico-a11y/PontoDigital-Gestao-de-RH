@@ -14,31 +14,17 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-// Handler de mensagens FCM em segundo plano (com o app fechado ou minimizado)
+// Handler de mensagens FCM em segundo plano (com o app fechado ou tela desligada)
 messaging.onBackgroundMessage((payload) => {
-  console.log('[firebase-messaging-sw.js] Notificação recebida em segundo plano: ', payload);
+  const data = payload?.data || {};
+  const notificationTitle = payload?.notification?.title || data.title || '📌 Ponto Digital';
+  const notificationBody = payload?.notification?.body || data.message || data.body || 'Você possui uma nova mensagem da empresa.';
+  const targetUrl = data.link || data.url || '/#notifications';
+  const rawBadge = data.unreadCount || payload?.notification?.badge;
+  const badgeNum = rawBadge ? parseInt(String(rawBadge), 10) : 1;
 
-  const notificationTitle = payload.notification?.title || payload.data?.title || '📌 Ponto Digital';
-  const notificationBody = payload.notification?.body || payload.data?.message || payload.data?.body || 'Você possui uma nova mensagem no sistema.';
-  
-  const notificationOptions = {
-    body: notificationBody,
-    icon: '/pwa-icon.png',
-    badge: '/pwa-icon.png',
-    vibrate: [150, 80, 150],
-    data: {
-      ...payload.data,
-      url: payload.data?.link || payload.data?.url || '/#notifications',
-      receivedAt: Date.now()
-    },
-    tag: 'ponto-digital-msg',
-    renotify: true,
-  };
-
-  // Atualiza o contador de mensagens no ícone do aplicativo (Badging API) se suportado
+  // Atualiza o contador de mensagens no ícone do aplicativo (Badging API)
   if (self.navigator && 'setAppBadge' in self.navigator) {
-    const rawBadge = payload.data?.unreadCount || payload.notification?.badge;
-    const badgeNum = rawBadge ? parseInt(rawBadge, 10) : 1;
     if (!isNaN(badgeNum) && badgeNum > 0) {
       self.navigator.setAppBadge(badgeNum).catch(() => {});
     } else {
@@ -46,28 +32,69 @@ messaging.onBackgroundMessage((payload) => {
     }
   }
 
-  return self.registration.showNotification(notificationTitle, notificationOptions);
+  const broadcastPromise = self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((windowClients) => {
+      windowClients.forEach((client) => {
+        client.postMessage({
+          type: 'PUSH_RECEIVED',
+          payload: { title: notificationTitle, body: notificationBody, link: targetUrl, unreadCount: badgeNum, notificationId: data.notificationId || '' }
+        });
+      });
+    })
+    .catch(() => {});
+
+  const notificationOptions = {
+    body: notificationBody,
+    icon: '/pwa-icon.png',
+    badge: '/pwa-icon.png',
+    vibrate: [250, 100, 250, 100, 250],
+    silent: false,
+    requireInteraction: true,
+    renotify: true,
+    tag: data.notificationId ? `ponto-digital-msg-${data.notificationId}` : `ponto-digital-msg-${Date.now()}`,
+    data: {
+      ...data,
+      url: targetUrl,
+      link: targetUrl,
+      unreadCount: badgeNum,
+      receivedAt: Date.now()
+    }
+  };
+
+  return Promise.all([
+    broadcastPromise,
+    self.registration.showNotification(notificationTitle, notificationOptions)
+  ]);
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SET_APP_BADGE') {
+    const count = Number(event.data.count || 0);
+    if (self.navigator) {
+      if (count > 0 && 'setAppBadge' in self.navigator) {
+        self.navigator.setAppBadge(count).catch(() => {});
+      } else if (count <= 0 && 'clearAppBadge' in self.navigator) {
+        self.navigator.clearAppBadge().catch(() => {});
+      }
+    }
+  }
 });
 
 // Ao clicar na notificação push do sistema operacional
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
-  // Limpa o badge do ícone ou decrementa
-  if (self.navigator && 'clearAppBadge' in self.navigator) {
-    self.navigator.clearAppBadge().catch(() => {});
-  }
-
-  const targetUrl = event.notification.data?.url || '/#notifications';
+  const targetUrl = event.notification.data?.url || event.notification.data?.link || '/#notifications';
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if ('focus' in client) {
-          if (client.url && client.url.includes(self.location.origin)) {
-            client.navigate(targetUrl);
-            return client.focus();
+        if ('focus' in client && client.url && client.url.includes(self.location.origin)) {
+          if ('navigate' in client) {
+            client.navigate(targetUrl).catch(() => {});
           }
+          return client.focus();
         }
       }
       if (clients.openWindow) {

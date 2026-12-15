@@ -33,6 +33,8 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
 import { User, ChatRoom, ChatMessage } from '../../types';
+import { createNotification, createBulkNotifications } from '../../lib/notifications';
+import { playMessageAlertSound } from '../../lib/soundAlert';
 
 export default function ChatManager() {
   const { user } = useAuth();
@@ -53,41 +55,7 @@ export default function ChatManager() {
 
   const playNotificationSound = () => {
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      
-      // First high chime (soft & pleasant)
-      const osc1 = ctx.createOscillator();
-      const gain1 = ctx.createGain();
-      osc1.type = 'sine';
-      osc1.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-      gain1.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      
-      osc1.connect(gain1);
-      gain1.connect(ctx.destination);
-      osc1.start(ctx.currentTime);
-      osc1.stop(ctx.currentTime + 0.3);
-      
-      // Second high chime shortly after
-      setTimeout(() => {
-        try {
-          const osc2 = ctx.createOscillator();
-          const gain2 = ctx.createGain();
-          osc2.type = 'sine';
-          osc2.frequency.setValueAtTime(880, ctx.currentTime); // A5
-          gain2.gain.setValueAtTime(0.12, ctx.currentTime);
-          gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-          
-          osc2.connect(gain2);
-          gain2.connect(ctx.destination);
-          osc2.start(ctx.currentTime);
-          osc2.stop(ctx.currentTime + 0.4);
-        } catch (e) {
-          console.error(e);
-        }
-      }, 120);
+      playMessageAlertSound();
 
       // Brief flash browser tab title for visual interest
       const originalTitle = document.title;
@@ -287,6 +255,36 @@ export default function ChatManager() {
         },
         createdAt: timeServer // Keep active rooms at the top of lists
       });
+
+      // 3. Notifica os destinatários via Firestore + Push FCM (contador no ícone + som com tela desligada)
+      const senderLabel = user.role === 'admin' ? (user.name || 'Empresa') : (user.name || 'Colaborador');
+      if (activeRoom.type === 'dm') {
+        const targetIds = (activeRoom.participants || []).filter(id => id && id !== user.uid);
+        await Promise.all(
+          targetIds.map(targetId =>
+            createNotification(
+              targetId,
+              `💬 Nova mensagem de ${senderLabel}`,
+              messageText,
+              'info',
+              'chat'
+            )
+          )
+        );
+      } else if (activeRoom.type === 'channel') {
+        const recipientIds = users
+          .map(u => u.uid)
+          .filter(uid => Boolean(uid) && uid !== user.uid);
+        if (recipientIds.length > 0) {
+          await createBulkNotifications(
+            recipientIds,
+            `📢 ${activeRoom.name} • ${senderLabel}`,
+            messageText,
+            'info',
+            'chat'
+          );
+        }
+      }
     } catch (err) {
       console.error("Error sending chat message:", err);
     }

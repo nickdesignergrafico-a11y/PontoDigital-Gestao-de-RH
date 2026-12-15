@@ -30,7 +30,6 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { cn, parseFirestoreTimestamp } from '../../lib/utils';
 import { 
-  sendBrowserNotification, 
   requestAndSaveFCMToken, 
   deleteReadNotifications 
 } from '../../lib/notifications';
@@ -56,8 +55,6 @@ export default function NotificationTray({ onNavigate }: { onNavigate?: (view: a
       where('userId', '==', user.uid)
     );
 
-    let isFirstLoad = true;
-
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as DbNotification));
       fetched.sort((a, b) => {
@@ -66,18 +63,6 @@ export default function NotificationTray({ onNavigate }: { onNavigate?: (view: a
         return timeB - timeA;
       });
       setNotifications(fetched);
-
-      if (!isFirstLoad) {
-        snapshot.docChanges().forEach((change) => {
-          if (change.type === 'added') {
-            const data = change.doc.data() as DbNotification;
-            if (!data.read) {
-              sendBrowserNotification(data.title, data.message, data.link);
-            }
-          }
-        });
-      }
-      isFirstLoad = false;
     });
 
     return () => unsubscribe();

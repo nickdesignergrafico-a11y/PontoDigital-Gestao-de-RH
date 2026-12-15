@@ -232,19 +232,101 @@ async function startServer() {
     }
   });
 
+  // Helper para contar notificações não lidas de um usuário no Firestore
+  async function getUnreadNotificationCount(uid: string): Promise<number> {
+    if (!db || !uid) return 1;
+    try {
+      const qUnread = query(
+        collection(db, 'notifications'),
+        where('userId', '==', uid),
+        where('read', '==', false)
+      );
+      const snap = await getDocs(qUnread);
+      return Math.max(1, snap.size);
+    } catch (err) {
+      console.warn(`Erro ao contar notificações não lidas de ${uid}:`, err);
+      return 1;
+    }
+  }
+
+  // Monta payload FCM otimizado para acordar o dispositivo, tocar alerta sonoro e atualizar badge do ícone
+  function buildPushMessageForTokens(
+    tokens: string[],
+    opts: {
+      title: string;
+      message: string;
+      link: string;
+      type: string;
+      unreadCount: number;
+      notificationId?: string;
+    }
+  ): admin.messaging.MulticastMessage {
+    const badgeNum = Math.max(1, Number(opts.unreadCount) || 1);
+    return {
+      // Payload de dados garante execução do onBackgroundMessage no Service Worker
+      // para atualizar o App Badge e tocar o alerta do sistema operacional com som.
+      data: {
+        title: String(opts.title),
+        message: String(opts.message),
+        body: String(opts.message),
+        link: String(opts.link || '/#notifications'),
+        type: String(opts.type || 'info'),
+        unreadCount: String(badgeNum),
+        notificationId: String(opts.notificationId || Date.now()),
+      },
+      webpush: {
+        headers: {
+          Urgency: 'high',
+          TTL: '86400',
+        },
+        fcmOptions: {
+          link: opts.link || '/#notifications',
+        },
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          title: String(opts.title),
+          body: String(opts.message),
+          sound: 'default',
+          defaultSound: true,
+          defaultVibrateTimings: true,
+          notificationCount: badgeNum,
+        },
+      },
+      apns: {
+        headers: {
+          'apns-priority': '10',
+        },
+        payload: {
+          aps: {
+            alert: {
+              title: String(opts.title),
+              body: String(opts.message),
+            },
+            sound: 'default',
+            badge: badgeNum,
+            'content-available': 1,
+          },
+        },
+      },
+      tokens,
+    };
+  }
+
   // Disparo de Notificações Push via Firebase Cloud Messaging (FCM)
   app.post("/api/push/send", async (req, res) => {
     try {
       if (!firebaseConfig) {
         return res.status(500).json({ success: false, error: "Firebase não está inicializado no backend." });
       }
-      const { targetUserIds, title, message, link, type, unreadCount } = req.body;
+      const { targetUserIds, title, message, link, type, unreadCount, notificationId } = req.body;
       if (!title || !message) {
         return res.status(400).json({ success: false, error: "Título e mensagem são obrigatórios." });
       }
 
       const fbAdmin = getFirebaseAdmin(firebaseConfig.projectId);
-      const tokens: string[] = [];
+      const userTokenMap = new Map<string, string[]>();
 
       if (Array.isArray(targetUserIds) && targetUserIds.length > 0) {
         for (const uid of targetUserIds) {
@@ -252,10 +334,16 @@ async function startServer() {
             const userSnap = await getDoc(doc(db, 'users', uid));
             if (userSnap.exists()) {
               const uData = userSnap.data();
+              const rawList: string[] = [];
               if (Array.isArray(uData?.fcmTokens)) {
-                tokens.push(...uData.fcmTokens);
-              } else if (uData?.fcmToken) {
-                tokens.push(uData.fcmToken);
+                rawList.push(...uData.fcmTokens);
+              }
+              if (uData?.fcmToken) {
+                rawList.push(uData.fcmToken);
+              }
+              const valid = Array.from(new Set(rawList.filter(t => typeof t === 'string' && t.trim().length > 15)));
+              if (valid.length > 0) {
+                userTokenMap.set(uid, valid);
               }
             }
           } catch (fetchErr) {
@@ -269,10 +357,16 @@ async function startServer() {
           const allSnap = await getDocs(qAll);
           allSnap.forEach(d => {
             const uData = d.data();
+            const rawList: string[] = [];
             if (Array.isArray(uData?.fcmTokens)) {
-              tokens.push(...uData.fcmTokens);
-            } else if (uData?.fcmToken) {
-              tokens.push(uData.fcmToken);
+              rawList.push(...uData.fcmTokens);
+            }
+            if (uData?.fcmToken) {
+              rawList.push(uData.fcmToken);
+            }
+            const valid = Array.from(new Set(rawList.filter(t => typeof t === 'string' && t.trim().length > 15)));
+            if (valid.length > 0) {
+              userTokenMap.set(d.id, valid);
             }
           });
         } catch (allErr) {
@@ -280,50 +374,42 @@ async function startServer() {
         }
       }
 
-      // Filtrar tokens válidos únicos
-      const validTokens = Array.from(new Set(tokens.filter(t => typeof t === 'string' && t.trim().length > 15)));
-
-      if (validTokens.length === 0) {
+      if (userTokenMap.size === 0) {
         return res.json({ success: true, sentCount: 0, message: "Nenhum token FCM registrado para os destinatários." });
       }
 
-      const badgeNum = typeof unreadCount === 'number' && unreadCount > 0 ? String(unreadCount) : '1';
+      let totalSuccess = 0;
+      let totalFailure = 0;
+      let totalTokens = 0;
 
-      const multicastPayload: admin.messaging.MulticastMessage = {
-        notification: {
-          title: title,
-          body: message,
-        },
-        data: {
-          title: String(title),
-          message: String(message),
-          link: String(link || '/#notifications'),
-          type: String(type || 'info'),
-          unreadCount: badgeNum,
-        },
-        webpush: {
-          notification: {
-            title: title,
-            body: message,
-            icon: '/pwa-icon.png',
-            badge: '/pwa-icon.png',
-            vibrate: [150, 80, 150],
-          },
-          fcmOptions: {
-            link: link || '/#notifications',
-          }
-        },
-        tokens: validTokens,
-      };
+      for (const [uid, tokens] of userTokenMap.entries()) {
+        totalTokens += tokens.length;
+        const resolvedBadge =
+          typeof unreadCount === 'number' && unreadCount > 0 && userTokenMap.size === 1
+            ? unreadCount
+            : await getUnreadNotificationCount(uid);
 
-      const result = await fbAdmin.messaging().sendEachForMulticast(multicastPayload);
-      console.log(`[Push FCM] Enviado com sucesso: ${result.successCount} de ${validTokens.length} dispositivos.`);
+        const multicastPayload = buildPushMessageForTokens(tokens, {
+          title,
+          message,
+          link: link || '/#notifications',
+          type: type || 'info',
+          unreadCount: resolvedBadge,
+          notificationId,
+        });
+
+        const result = await fbAdmin.messaging().sendEachForMulticast(multicastPayload);
+        totalSuccess += result.successCount;
+        totalFailure += result.failureCount;
+      }
+
+      console.log(`[Push FCM] Enviado com sucesso: ${totalSuccess} de ${totalTokens} dispositivos.`);
 
       res.json({
         success: true,
-        sentCount: result.successCount,
-        failureCount: result.failureCount,
-        totalTokens: validTokens.length
+        sentCount: totalSuccess,
+        failureCount: totalFailure,
+        totalTokens,
       });
     } catch (pushErr: any) {
       console.error("Erro no endpoint /api/push/send:", pushErr);
@@ -364,32 +450,16 @@ async function startServer() {
         return res.status(404).json({ success: false, error: "Nenhum token FCM encontrado no cadastro deste usuário. Permita notificações no aparelho primeiro." });
       }
 
-      const multicastPayload: admin.messaging.MulticastMessage = {
-        notification: {
-          title: "🔔 Teste de Notificação PontoDigital",
-          body: "As notificações push via Firebase estão configuradas e ativas no seu aparelho!",
-        },
-        data: {
-          title: "🔔 Teste de Notificação PontoDigital",
-          message: "As notificações push via Firebase estão configuradas e ativas no seu aparelho!",
-          link: "/#notifications",
-          type: "success",
-          unreadCount: "1",
-        },
-        webpush: {
-          notification: {
-            title: "🔔 Teste de Notificação PontoDigital",
-            body: "As notificações push via Firebase estão configuradas e ativas no seu aparelho!",
-            icon: '/pwa-icon.png',
-            badge: '/pwa-icon.png',
-            vibrate: [200, 100, 200],
-          },
-          fcmOptions: {
-            link: '/#notifications',
-          }
-        },
-        tokens: validTokens,
-      };
+      const unreadCount = uid ? await getUnreadNotificationCount(uid) : 1;
+
+      const multicastPayload = buildPushMessageForTokens(validTokens, {
+        title: "🔔 Teste de Alerta PontoDigital",
+        message: "Notificações sonoras e contador no ícone do app estão ativos neste aparelho!",
+        link: "/#notifications",
+        type: "success",
+        unreadCount,
+        notificationId: `test-${Date.now()}`,
+      });
 
       const result = await fbAdmin.messaging().sendEachForMulticast(multicastPayload);
       res.json({

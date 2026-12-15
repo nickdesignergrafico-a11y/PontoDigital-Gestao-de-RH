@@ -9,16 +9,37 @@ let originalFaviconHref: string | null = null;
 const originalTitle = typeof document !== 'undefined' ? document.title.replace(/^\(\d+\+?\)\s*/, '') : 'PontoDigital';
 
 /**
+ * Sincroniza o contador com o Service Worker ativo (suporte extra em PWAs instalados)
+ */
+const syncBadgeWithServiceWorker = (count: number): void => {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'SET_APP_BADGE', count });
+    }
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        reg.active?.postMessage({ type: 'SET_APP_BADGE', count });
+      })
+      .catch(() => {});
+  } catch {
+    // Ignora silenciosamente
+  }
+};
+
+/**
  * Atualiza o selo numérico no ícone do aplicativo PWA / Desktop via Badging API
  */
 export const setNativeAppBadge = async (count: number): Promise<void> => {
   if (typeof navigator === 'undefined') return;
 
+  syncBadgeWithServiceWorker(count);
+
   try {
     if ('setAppBadge' in navigator) {
       if (count > 0) {
         await (navigator as any).setAppBadge(count);
-      } else {
+      } else if ('clearAppBadge' in navigator) {
         await (navigator as any).clearAppBadge();
       }
     }
@@ -33,6 +54,8 @@ export const setNativeAppBadge = async (count: number): Promise<void> => {
  */
 export const clearNativeAppBadge = async (): Promise<void> => {
   if (typeof navigator === 'undefined') return;
+
+  syncBadgeWithServiceWorker(0);
 
   try {
     if ('clearAppBadge' in navigator) {
