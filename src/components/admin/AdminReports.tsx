@@ -722,15 +722,15 @@ export default function AdminReports({ onViewEmployeeTimecard, onViewUsersTab, o
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Main Chart */}
-        <div className="lg:col-span-2 bg-white p-8 rounded-3xl border border-slate-100 shadow-sm shadow-slate-200/50">
+        <div className="lg:col-span-2 min-w-0 bg-white p-8 rounded-3xl border border-slate-100 shadow-sm shadow-slate-200/50">
           <div className="flex items-center justify-between mb-8">
             <h3 className="text-xl font-bold text-slate-900">Fluxo de Presença Semana</h3>
             <button className="flex items-center gap-1 text-slate-500 text-sm font-medium hover:text-slate-900">
               Esta Semana <ChevronDown className="w-4 h-4" />
             </button>
           </div>
-          <div className="h-80 w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-80 w-full min-w-0 min-h-[320px]">
+            <ResponsiveContainer width="100%" height={320} minWidth={0}>
               <AreaChart data={MOCK_DATA}>
                 <defs>
                   <linearGradient id="colorPres" x1="0" y1="0" x2="0" y2="1">
