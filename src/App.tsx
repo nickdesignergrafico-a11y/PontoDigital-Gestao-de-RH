@@ -15,12 +15,14 @@ function AppContent() {
   const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
+    if (splashDone) return;
+    // Fallback de segurança caso o navegador bloqueie ou atrase a reprodução do vídeo
     const timer = window.setTimeout(() => {
       setSplashDone(true);
-    }, SPLASH_DURATION_MS);
+    }, SPLASH_DURATION_MS + 3000);
 
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [splashDone]);
 
   const renderMainContent = () => {
     if (loading) {
@@ -81,7 +83,11 @@ function AppContent() {
     <>
       <AnimatePresence>
         {!splashDone && (
-          <SplashScreen key="splash" durationMs={SPLASH_DURATION_MS} />
+          <SplashScreen
+            key="splash"
+            durationMs={SPLASH_DURATION_MS}
+            onFinish={() => setSplashDone(true)}
+          />
         )}
       </AnimatePresence>
       {splashDone && renderMainContent()}

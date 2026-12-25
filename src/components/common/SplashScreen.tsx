@@ -1,15 +1,15 @@
 import { motion } from 'motion/react';
+import { SplashPontoAnimation } from '../SplashPontoAnimation';
 
 export const SPLASH_LOGO_SRC = '/assets/aistudio/2739ef24-4de9-4140-923f-e4089e254503_01464727.png';
 export const SPLASH_BG_SRC = '/assets/aistudio/fdcc8b99-0252-413a-a737-5b76cecc6b6d_a1ca81b4.png';
 
 interface SplashScreenProps {
   durationMs?: number;
+  onFinish?: () => void;
 }
 
-export default function SplashScreen({ durationMs = 5000 }: SplashScreenProps) {
-  const durationSec = durationMs / 1000;
-
+export default function SplashScreen({ onFinish }: SplashScreenProps) {
   return (
     <motion.div
       initial={{ opacity: 1 }}
@@ -59,26 +59,14 @@ export default function SplashScreen({ durationMs = 5000 }: SplashScreenProps) {
           Controle de Ponto & Holerites Digitais
         </motion.p>
 
-        {/* 5-second progress bar */}
+        {/* Walking-to-totem transparent video animation over the blue splash background */}
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.4, duration: 0.4 }}
-          className="w-full max-w-[230px] flex flex-col items-center gap-2.5 bg-slate-950/65 backdrop-blur-md px-4 py-3 rounded-2xl border border-white/15 shadow-2xl"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2, duration: 0.4 }}
+          className="w-full max-w-sm bg-transparent"
         >
-          <div className="w-full h-1.5 bg-slate-800/95 rounded-full overflow-hidden border border-white/10 shadow-inner">
-            <motion.div
-              initial={{ width: '0%' }}
-              animate={{ width: '100%' }}
-              transition={{ duration: durationSec, ease: 'linear' }}
-              className="h-full rounded-full bg-gradient-to-r from-blue-500 via-cyan-400 to-amber-400 shadow-[0_0_12px_rgba(56,189,248,0.65)]"
-            />
-          </div>
-
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Inicializando sistema seguro...</span>
-          </div>
+          <SplashPontoAnimation onFinish={onFinish} />
         </motion.div>
       </div>
     </motion.div>
