@@ -8,19 +8,6 @@ interface SplashPontoAnimationProps {
 const FIM_UTIL_SEGUNDOS = 5.0;
 const LARGURA_PROCESSAMENTO = 480;
 const ALTURA_PROCESSAMENTO = 270;
-const TOTAL_PIXELS = LARGURA_PROCESSAMENTO * ALTURA_PROCESSAMENTO;
-// O fundo preto puro do vídeo fica em 0..6, enquanto a borda e o tecido da camiseta ficam acima de 7
-const LIMIAR_FUNDO_PRETO = 7;
-const LIMIAR_RUIDO_ISOLADO = 14;
-const LIMIAR_BORDA_SUAVE = 18;
-
-// Buffers reutilizados entre frames para evitar pausas de coleta de lixo
-const lumBuffer = new Uint8Array(TOTAL_PIXELS);
-const fgRawBuffer = new Uint8Array(TOTAL_PIXELS);
-const fgBuffer = new Uint8Array(TOTAL_PIXELS);
-const barrierBuffer = new Uint8Array(TOTAL_PIXELS);
-const bgBuffer = new Uint8Array(TOTAL_PIXELS);
-const filaBuffer = new Int32Array(TOTAL_PIXELS);
 
 function limparFundoPorBordas(
   ctx: CanvasRenderingContext2D,
@@ -29,163 +16,44 @@ function limparFundoPorBordas(
 ) {
   const frame = ctx.getImageData(0, 0, largura, altura);
   const data = frame.data;
-  const totalPixels = largura * altura;
 
-  // Limpa o canto superior esquerdo antes do flood fill (selo do canto)
+  // Limpa o canto superior esquerdo
   const limiteLogoX = Math.floor(largura * 0.18);
   const limiteLogoY = Math.floor(altura * 0.14);
+  for (let y = 0; y < limiteLogoY; y++) {
+    for (let x = 0; x < limiteLogoX; x++) {
+      data[(y * largura + x) * 4 + 3] = 0;
+    }
+  }
 
-  fgRawBuffer.fill(0);
-  barrierBuffer.fill(0);
-  bgBuffer.fill(0);
+  // Área interna do visor do totem para preservar o filete verde da tela
+  const visorX1 = Math.floor(largura * 0.6);
+  const visorX2 = Math.floor(largura * 0.75);
+  const visorY1 = Math.floor(altura * 0.21);
+  const visorY2 = Math.floor(altura * 0.54);
 
   for (let y = 0; y < altura; y++) {
-    const rowOff = y * largura;
-    const dentroLogoY = y < limiteLogoY;
     for (let x = 0; x < largura; x++) {
-      const idx = rowOff + x;
-      const p = idx * 4;
-      if (dentroLogoY && x < limiteLogoX) {
-        data[p] = 0;
-        data[p + 1] = 0;
-        data[p + 2] = 0;
-        data[p + 3] = 0;
-        lumBuffer[idx] = 0;
+      if (x >= visorX1 && x <= visorX2 && y >= visorY1 && y <= visorY2) {
         continue;
       }
-      const r = data[p];
-      const g = data[p + 1];
-      const b = data[p + 2];
-      const lum = r > g ? (r > b ? r : b) : g > b ? g : b;
-      lumBuffer[idx] = lum;
-      if (lum > LIMIAR_FUNDO_PRETO) {
-        fgRawBuffer[idx] = 1;
-      }
-    }
-  }
 
-  // Remove pequenos ruídos isolados de compressão no fundo preto puro
-  fgBuffer.set(fgRawBuffer);
-  for (let y = 1; y < altura - 1; y++) {
-    const rowOff = y * largura;
-    for (let x = 1; x < largura - 1; x++) {
-      const idx = rowOff + x;
-      if (fgRawBuffer[idx] && lumBuffer[idx] < LIMIAR_RUIDO_ISOLADO) {
-        const vizinhos =
-          fgRawBuffer[idx - 1] +
-          fgRawBuffer[idx + 1] +
-          fgRawBuffer[idx - largura] +
-          fgRawBuffer[idx + largura] +
-          fgRawBuffer[idx - largura - 1] +
-          fgRawBuffer[idx - largura + 1] +
-          fgRawBuffer[idx + largura - 1] +
-          fgRawBuffer[idx + largura + 1];
-        if (vizinhos <= 1) {
-          fgBuffer[idx] = 0;
-        }
-      }
-    }
-  }
+      const i = (y * largura + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
 
-  // Dilata a barreira em 1px para selar pequenas falhas na borda escura da camiseta/boné/totem
-  for (let y = 0; y < altura; y++) {
-    const rowOff = y * largura;
-    const y0 = y > 0 ? y - 1 : 0;
-    const y1 = y < altura - 1 ? y + 1 : altura - 1;
-    for (let x = 0; x < largura; x++) {
-      if (!fgBuffer[rowOff + x]) continue;
-      const x0 = x > 0 ? x - 1 : 0;
-      const x1 = x < largura - 1 ? x + 1 : largura - 1;
-      for (let ny = y0; ny <= y1; ny++) {
-        const nOff = ny * largura;
-        for (let nx = x0; nx <= x1; nx++) {
-          barrierBuffer[nOff + nx] = 1;
-        }
-      }
-    }
-  }
+      const maxRB = Math.max(r, b);
+      const excessoVerde = g - maxRB;
 
-  // Flood fill do fundo a partir das 4 bordas parando na barreira selada
-  let inicio = 0;
-  let fim = 0;
-
-  const enfileirar = (x: number, y: number) => {
-    if (x < 0 || x >= largura || y < 0 || y >= altura) return;
-    const idx = y * largura + x;
-    if (bgBuffer[idx] || barrierBuffer[idx]) return;
-    bgBuffer[idx] = 1;
-    filaBuffer[fim++] = idx;
-  };
-
-  for (let x = 0; x < largura; x++) {
-    enfileirar(x, 0);
-    enfileirar(x, altura - 1);
-  }
-  for (let y = 0; y < altura; y++) {
-    enfileirar(0, y);
-    enfileirar(largura - 1, y);
-  }
-
-  while (inicio < fim) {
-    const idx = filaBuffer[inicio++];
-    const x = idx % largura;
-    const y = (idx - x) / largura;
-    enfileirar(x - 1, y);
-    enfileirar(x + 1, y);
-    enfileirar(x, y - 1);
-    enfileirar(x, y + 1);
-  }
-
-  // Expande o fundo 1px de volta apenas em pixels puramente escuros (não-fg) para manter contorno firme sem halo
-  let expandCount = 0;
-  for (let y = 1; y < altura - 1; y++) {
-    const rowOff = y * largura;
-    for (let x = 1; x < largura - 1; x++) {
-      const idx = rowOff + x;
-      if (!bgBuffer[idx] && !fgBuffer[idx]) {
-        if (
-          bgBuffer[idx - 1] ||
-          bgBuffer[idx + 1] ||
-          bgBuffer[idx - largura] ||
-          bgBuffer[idx + largura]
-        ) {
-          filaBuffer[expandCount++] = idx;
-        }
-      }
-    }
-  }
-  for (let i = 0; i < expandCount; i++) {
-    bgBuffer[filaBuffer[i]] = 1;
-  }
-
-  // Aplica transparência alfa no fundo e suaviza apenas 1px da borda externa
-  for (let idx = 0; idx < totalPixels; idx++) {
-    if (bgBuffer[idx]) {
-      data[idx * 4 + 3] = 0;
-    }
-  }
-
-  for (let y = 1; y < altura - 1; y++) {
-    const rowOff = y * largura;
-    for (let x = 1; x < largura - 1; x++) {
-      const idx = rowOff + x;
-      if (bgBuffer[idx]) continue;
-
-      const encostaNoFundo =
-        bgBuffer[idx - 1] ||
-        bgBuffer[idx + 1] ||
-        bgBuffer[idx - largura] ||
-        bgBuffer[idx + largura];
-
-      if (encostaNoFundo) {
-        const lum = lumBuffer[idx];
-        if (lum < LIMIAR_BORDA_SUAVE) {
-          const fator = Math.max(
-            0.25,
-            (lum - LIMIAR_FUNDO_PRETO) / (LIMIAR_BORDA_SUAVE - LIMIAR_FUNDO_PRETO)
-          );
-          data[idx * 4 + 3] = Math.round(data[idx * 4 + 3] * fator);
-        }
+      // Fundo verde-limão (claro no alto e levemente sombreado perto dos pés)
+      if (g > 85 && excessoVerde > 34 && b < g * 0.72) {
+        data[i + 3] = 0;
+      } else if (g > 70 && excessoVerde > 18 && b < g * 0.8) {
+        // Suaviza o contorno e tira o reflexo verde (despill)
+        const fator = 1 - (excessoVerde - 18) / 16;
+        data[i + 3] = Math.round(data[i + 3] * Math.max(0, fator));
+        data[i + 1] = maxRB;
       }
     }
   }
@@ -195,7 +63,7 @@ function limparFundoPorBordas(
 
 export function SplashPontoAnimation({
   onFinish,
-  srcVideo = "/assets/aistudio/Ponto_Personagem_5s_efaacc5d.mp4",
+  srcVideo = "/assets/aistudio/ClockInGreenScreen_ca9136d4.mp4",
 }: SplashPontoAnimationProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
