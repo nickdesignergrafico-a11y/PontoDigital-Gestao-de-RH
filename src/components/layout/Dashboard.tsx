@@ -70,7 +70,7 @@ import {
   syncExistingFCMToken,
   listenToForegroundFCM,
   sendBrowserNotification,
-  requestAndSaveFCMToken
+  enablePushAndSoundAlerts
 } from '../../lib/notifications';
 
 type View = 'home' | 'users' | 'punch' | 'requests' | 'payroll' | 'reports' | 'orders' | 'config' | 'timecard' | 'benefits' | 'chat' | 'timecard_receipts' | 'benefit_receipts' | 'admin_vacations' | 'occurrences' | 'signed_timecards' | 'shift_book' | 'service_posts' | 'blank_timecard' | 'profile' | 'notifications';
@@ -134,6 +134,7 @@ export default function Dashboard() {
   );
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
   const [enablingNotifs, setEnablingNotifs] = useState(false);
+  const [notifFeedback, setNotifFeedback] = useState<{ text: string; type: 'success' | 'warning' } | null>(null);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   // PWA states
@@ -200,14 +201,26 @@ export default function Dashboard() {
   const handleEnableSoundAndPush = async () => {
     if (!user?.uid) return;
     setEnablingNotifs(true);
+    setNotifFeedback(null);
     try {
       playMessageAlertSound(true);
-      await requestAndSaveFCMToken(user.uid);
-      if (typeof window !== 'undefined' && 'Notification' in window) {
-        setNotifPermission(Notification.permission);
+      const result = await enablePushAndSoundAlerts(user.uid);
+      if (result.permission !== 'unsupported') {
+        setNotifPermission(result.permission);
       }
-    } catch (err) {
+      setNotifFeedback({
+        text: result.message,
+        type: result.status === 'granted' ? 'success' : 'warning',
+      });
+      if (result.status === 'granted') {
+        setTimeout(() => setNotifFeedback(null), 5000);
+      }
+    } catch (err: any) {
       console.error('Erro ao ativar alertas:', err);
+      setNotifFeedback({
+        text: err?.message || 'Não foi possível ativar as notificações agora. Tente novamente.',
+        type: 'warning',
+      });
     } finally {
       setEnablingNotifs(false);
     }
@@ -785,6 +798,26 @@ export default function Dashboard() {
             )}
           </AnimatePresence>
 
+          {notifFeedback && (
+            <div
+              className={cn(
+                "mb-4 rounded-2xl px-4 py-3 text-xs font-bold flex items-center justify-between gap-3 border shadow-sm",
+                notifFeedback.type === 'success'
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  : "bg-amber-50 text-amber-900 border-amber-200"
+              )}
+            >
+              <span>{notifFeedback.text}</span>
+              <button
+                type="button"
+                onClick={() => setNotifFeedback(null)}
+                className="p-1 rounded-lg hover:bg-black/5 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {notifPermission !== 'granted' && !notifBannerDismissed && (
             <div className="mb-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl p-3.5 md:p-4 shadow-lg shadow-blue-600/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -802,13 +835,15 @@ export default function Dashboard() {
               </div>
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
                 <button
+                  type="button"
                   onClick={handleEnableSoundAndPush}
                   disabled={enablingNotifs}
-                  className="px-4 py-2 bg-white text-blue-700 hover:bg-blue-50 font-bold text-xs rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
+                  className="px-4 py-2 bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-70 font-bold text-xs rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
                 >
                   {enablingNotifs ? 'Ativando...' : 'Ativar Alertas'}
                 </button>
                 <button
+                  type="button"
                   onClick={() => setNotifBannerDismissed(true)}
                   className="p-2 text-blue-100 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
                   title="Dispensar"

@@ -42,7 +42,7 @@ import {
   deleteMultipleNotifications, 
   deleteReadNotifications, 
   deleteAllNotifications, 
-  requestAndSaveFCMToken, 
+  enablePushAndSoundAlerts, 
   sendTestPush,
   createNotification,
   createBulkNotifications,
@@ -172,17 +172,11 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
     setPushLoading(true);
     try {
       playMessageAlertSound(true);
-      const token = await requestAndSaveFCMToken(user.uid);
-      const perm = typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied';
-      setPushStatus(perm);
-
-      if (token) {
-        showFeedback("Notificações Push e alerta sonoro ativados neste aparelho!");
-      } else if (perm === 'granted') {
-        showFeedback("Permissão concedida pelo navegador!");
-      } else if (perm === 'denied') {
-        showFeedback("As notificações estão bloqueadas nas opções do navegador.", "error");
+      const result = await enablePushAndSoundAlerts(user.uid);
+      if (result.permission !== 'unsupported') {
+        setPushStatus(result.permission);
       }
+      showFeedback(result.message, result.status === 'granted' ? 'success' : 'error');
     } catch (err: any) {
       showFeedback(err?.message || "Erro ao ativar notificações push", "error");
     } finally {

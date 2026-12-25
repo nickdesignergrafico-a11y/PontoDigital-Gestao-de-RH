@@ -112,67 +112,170 @@ export const createBulkNotifications = async (
   }
 };
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallbackValue: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallbackValue), ms);
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallbackValue);
+      });
+  });
+}
+
+export interface EnableAlertsResult {
+  permission: NotificationPermission | 'unsupported';
+  status: 'granted' | 'denied' | 'default' | 'unsupported' | 'timeout';
+  token: string | null;
+  message: string;
+}
+
 async function getUnifiedServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | undefined> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return undefined;
   }
   try {
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    return await navigator.serviceWorker.ready;
+    const reg = await withTimeout<ServiceWorkerRegistration | undefined>(
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }),
+      5000,
+      undefined
+    );
+    if (!reg) return undefined;
+
+    if (reg.active) return reg;
+
+    const readyReg = await withTimeout<ServiceWorkerRegistration | undefined>(
+      navigator.serviceWorker.ready,
+      5000,
+      reg
+    );
+    return readyReg || reg;
   } catch (err) {
     console.warn('Aviso no registro do Service Worker unificado:', err);
-    return await navigator.serviceWorker.ready.catch(() => undefined);
+    return undefined;
   }
 }
+
+/**
+ * Solicita permissão de notificação mantendo o gesto do usuário (sem await antes do requestPermission)
+ * e registra o token FCM com timeouts seguros para nunca travar em "Ativando...".
+ */
+export const enablePushAndSoundAlerts = async (
+  userId: string,
+  vapidKey?: string
+): Promise<EnableAlertsResult> => {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return {
+      permission: 'unsupported',
+      status: 'unsupported',
+      token: null,
+      message: 'Este navegador não suporta notificações push. O alerta sonoro dentro do app continua ativo.',
+    };
+  }
+
+  let permission: NotificationPermission = Notification.permission;
+  let timedOut = false;
+
+  // IMPORTANTE: chamar requestPermission() ANTES de qualquer await para manter o gesto do usuário (iOS/Chrome)
+  if (permission === 'default') {
+    const permResult = await withTimeout<NotificationPermission | 'timeout'>(
+      Promise.resolve(Notification.requestPermission()),
+      8000,
+      'timeout'
+    );
+    if (permResult === 'timeout') {
+      timedOut = true;
+      permission = Notification.permission;
+    } else {
+      permission = permResult;
+    }
+  }
+
+  if (permission === 'denied') {
+    return {
+      permission,
+      status: 'denied',
+      token: null,
+      message: 'Notificações bloqueadas no navegador. Toque no cadeado ao lado do endereço do site e mude Notificações para "Permitir".',
+    };
+  }
+
+  if (permission !== 'granted') {
+    let inIframe = false;
+    try {
+      inIframe = window.self !== window.top;
+    } catch {
+      inIframe = true;
+    }
+    return {
+      permission,
+      status: timedOut ? 'timeout' : 'default',
+      token: null,
+      message: inIframe
+        ? 'O navegador bloqueou o pedido de permissão dentro desta pré-visualização. Abra o app pelo link direto ou instale na tela inicial para ativar.'
+        : 'Permissão de notificação não confirmada. Tente novamente e toque em "Permitir" no aviso do navegador.',
+    };
+  }
+
+  // Permissão concedida! Agora tenta registrar Service Worker e Token FCM com timeout seguro
+  let token: string | null = null;
+  try {
+    const swRegistration = await getUnifiedServiceWorkerRegistration();
+    const messaging = await withTimeout(getFirebaseMessaging(), 4000, null);
+
+    if (messaging && swRegistration) {
+      token = await withTimeout<string | null>(
+        getToken(messaging, {
+          serviceWorkerRegistration: swRegistration,
+          vapidKey: vapidKey || undefined,
+        }),
+        8000,
+        null
+      );
+    }
+  } catch (err) {
+    console.warn('Aviso ao gerar token FCM:', err);
+  }
+
+  if (userId) {
+    const userRef = doc(db, 'users', userId);
+    const updatePayload: Record<string, any> = {
+      pushEnabled: true,
+      lastFCMTokenUpdate: new Date().toISOString(),
+    };
+    if (token) {
+      updatePayload.fcmToken = token;
+      updatePayload.fcmTokens = arrayUnion(token);
+    }
+    await withTimeout(
+      updateDoc(userRef, updatePayload).catch((err) => {
+        console.warn('Erro ao atualizar status de push no Firestore:', err);
+      }),
+      4000,
+      undefined
+    );
+  }
+
+  return {
+    permission: 'granted',
+    status: 'granted',
+    token,
+    message: token
+      ? 'Alertas sonoros e notificações com tela desligada ativados com sucesso!'
+      : 'Permissão concedida e alertas sonoros ativados neste navegador!',
+  };
+};
 
 /**
  * Obtém o token do Firebase Cloud Messaging (FCM) e salva no perfil do usuário no Firestore
  */
 export const requestAndSaveFCMToken = async (userId: string, vapidKey?: string): Promise<string | null> => {
-  try {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      return null;
-    }
-
-    const messaging = await getFirebaseMessaging();
-    if (!messaging) {
-      console.warn('Firebase Messaging não suportado neste navegador.');
-      return null;
-    }
-
-    const permission = Notification.permission === 'granted'
-      ? 'granted'
-      : await Notification.requestPermission();
-
-    if (permission !== 'granted') {
-      console.log('Permissão para notificações não foi concedida pelo usuário.');
-      return null;
-    }
-
-    const swRegistration = await getUnifiedServiceWorkerRegistration();
-
-    const token = await getToken(messaging, {
-      serviceWorkerRegistration: swRegistration,
-      vapidKey: vapidKey || undefined
-    });
-
-    if (token && userId) {
-      const userRef = doc(db, 'users', userId);
-      await updateDoc(userRef, {
-        fcmToken: token,
-        fcmTokens: arrayUnion(token),
-        pushEnabled: true,
-        lastFCMTokenUpdate: new Date().toISOString()
-      }).catch(err => {
-        console.warn('Erro ao atualizar fcmToken no Firestore:', err);
-      });
-      console.log('✅ FCM Token registrado com sucesso para o usuário:', userId);
-      return token;
-    }
-  } catch (err) {
-    console.error('Erro ao obter token FCM:', err);
-  }
-  return null;
+  const result = await enablePushAndSoundAlerts(userId, vapidKey);
+  return result.token;
 };
 
 /**
