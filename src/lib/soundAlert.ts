@@ -119,6 +119,26 @@ export function initAudioUnlock(): () => void {
       } else {
         audioUnlocked = true;
       }
+
+      if (!sharedPunchAudioEl) {
+        sharedPunchAudioEl = new Audio(buildPunchReminderWavDataUrl());
+        sharedPunchAudioEl.preload = 'auto';
+        sharedPunchAudioEl.volume = 0.01;
+        sharedPunchAudioEl
+          .play()
+          .then(() => {
+            if (sharedPunchAudioEl) {
+              sharedPunchAudioEl.pause();
+              sharedPunchAudioEl.currentTime = 0;
+              sharedPunchAudioEl.volume = 0.95;
+            }
+          })
+          .catch(() => {
+            if (sharedPunchAudioEl) {
+              sharedPunchAudioEl.volume = 0.95;
+            }
+          });
+      }
     } catch {
       // Ignora silenciosamente
     }
@@ -215,3 +235,161 @@ function playViaWebAudio(): void {
     console.debug('Alerta sonoro WebAudio indisponível:', err);
   }
 }
+
+let punchReminderAudioUrl: string | null = null;
+let sharedPunchAudioEl: HTMLAudioElement | null = null;
+let lastPunchSoundAt = 0;
+
+/**
+ * Gera um áudio WAV PCM distinto (três toques ascendentes E5 -> G#5 -> B5 repetidos)
+ * para alertar claramente que faltam 5 minutos para bater o ponto.
+ */
+function buildPunchReminderWavDataUrl(): string {
+  if (punchReminderAudioUrl) return punchReminderAudioUrl;
+
+  const sampleRate = 22050;
+  const durationSec = 1.45;
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const buffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(buffer);
+
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, numSamples * 2, true);
+
+  // Sequência de alarme gentil e marcante: duas séries de 3 bipes ascendentes
+  const notes = [
+    { start: 0.00, dur: 0.16, freq: 659.25 }, // E5
+    { start: 0.17, dur: 0.16, freq: 830.61 }, // G#5
+    { start: 0.34, dur: 0.28, freq: 987.77 }, // B5
+    { start: 0.78, dur: 0.16, freq: 659.25 }, // E5
+    { start: 0.95, dur: 0.16, freq: 830.61 }, // G#5
+    { start: 1.12, dur: 0.32, freq: 987.77 }, // B5
+  ];
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sample = 0;
+
+    for (const note of notes) {
+      if (t >= note.start && t < note.start + note.dur) {
+        const nt = t - note.start;
+        const attack = Math.min(1, nt / 0.012);
+        const decay = Math.exp(-nt * 6.5);
+        const env = Math.sin((Math.PI * attack) / 2) * decay;
+        sample += Math.sin(2 * Math.PI * note.freq * nt) * 0.45 * env;
+        // Harmônico sutil para maior clareza no alto-falante do celular
+        sample += Math.sin(4 * Math.PI * note.freq * nt) * 0.12 * env;
+      }
+    }
+
+    const clamped = Math.max(-1, Math.min(1, sample));
+    view.setInt16(44 + i * 2, Math.floor(clamped * 32767), true);
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  punchReminderAudioUrl = `data:audio/wav;base64,${btoa(binary)}`;
+  return punchReminderAudioUrl;
+}
+
+/**
+ * Dispara o alerta sonoro + vibração de lembrete de ponto (5 minutos antes)
+ */
+export function playPunchReminderSound(force = false): void {
+  if (typeof window === 'undefined') return;
+
+  const now = Date.now();
+  if (!force && now - lastPunchSoundAt < PLAY_COOLDOWN_MS) {
+    return;
+  }
+  lastPunchSoundAt = now;
+  // Evita colisão imediata com o som genérico de mensagem (ex: push chegando junto)
+  lastPlayedAt = now;
+
+  try {
+    if ('vibrate' in navigator) {
+      navigator.vibrate([300, 120, 300, 120, 450]);
+    }
+  } catch {
+    // Ignora se bloqueado
+  }
+
+  let playedViaAudio = false;
+  try {
+    const audio = sharedPunchAudioEl || new Audio(buildPunchReminderWavDataUrl());
+    sharedPunchAudioEl = audio;
+    audio.volume = 0.95;
+    audio.currentTime = 0;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise.catch(() => {
+        playPunchReminderViaWebAudio();
+      });
+    }
+    playedViaAudio = true;
+  } catch {
+    playedViaAudio = false;
+  }
+
+  if (!playedViaAudio) {
+    playPunchReminderViaWebAudio();
+  }
+}
+
+function playPunchReminderViaWebAudio(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const base = ctx.currentTime;
+    const notes = [
+      { start: 0.00, dur: 0.16, freq: 659.25 },
+      { start: 0.17, dur: 0.16, freq: 830.61 },
+      { start: 0.34, dur: 0.28, freq: 987.77 },
+      { start: 0.78, dur: 0.16, freq: 659.25 },
+      { start: 0.95, dur: 0.16, freq: 830.61 },
+      { start: 1.12, dur: 0.32, freq: 987.77 },
+    ];
+
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(note.freq, base + note.start);
+      gain.gain.setValueAtTime(0.001, base + note.start);
+      gain.gain.linearRampToValueAtTime(0.24, base + note.start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, base + note.start + note.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(base + note.start);
+      osc.stop(base + note.start + note.dur + 0.02);
+    }
+  } catch (err) {
+    console.debug('Alerta sonoro de ponto WebAudio indisponível:', err);
+  }
+}
+

@@ -1,5 +1,13 @@
 export type UserRole = 'admin' | 'employee';
 
+export interface PunchSchedule {
+  enabled: boolean;
+  entryTime?: string;    // "08:00"
+  lunchOutTime?: string; // "12:00"
+  lunchInTime?: string;  // "13:00"
+  exitTime?: string;     // "17:00"
+}
+
 export interface User {
   uid: string;
   cpf: string;
@@ -14,6 +22,7 @@ export interface User {
   active: boolean;
   createdAt: string;
   workScale?: '12x36' | 'default';
+  punchSchedule?: PunchSchedule;
   photoURL?: string;
   phone?: string;
   address?: string;

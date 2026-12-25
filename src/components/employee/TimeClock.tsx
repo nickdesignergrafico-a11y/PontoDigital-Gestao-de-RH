@@ -2,12 +2,15 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { collection, addDoc, serverTimestamp, query, where, orderBy, limit, getDocs, doc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
-import { Clock, MapPin, CheckCircle2, History, Fingerprint, Camera, X, RefreshCw, Loader2, HelpCircle, ShieldAlert } from 'lucide-react';
+import { Clock, MapPin, CheckCircle2, History, Fingerprint, Camera, X, RefreshCw, Loader2, HelpCircle, ShieldAlert, AlarmClock, Volume2, Save } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { cn, parseFirestoreTimestamp } from '../../lib/utils';
 import { createNotification } from '../../lib/notifications';
+import { playPunchReminderSound } from '../../lib/soundAlert';
+import { resolvePunchSchedule } from '../../hooks/usePunchReminder';
+import { PunchSchedule } from '../../types';
 
 export default function TimeClock() {
   const { user } = useAuth();
@@ -23,6 +26,64 @@ export default function TimeClock() {
   const [newPostoName, setNewPostoName] = useState('');
   const [signerFullName, setSignerFullName] = useState('');
   const [signerCpf, setSignerCpf] = useState('');
+
+  // Lembrete sonoro 5 min antes de bater o ponto
+  const [reminderForm, setReminderForm] = useState<PunchSchedule>(() => resolvePunchSchedule(user));
+  const [savingReminder, setSavingReminder] = useState(false);
+  const [reminderSaved, setReminderSaved] = useState(false);
+
+  useEffect(() => {
+    setReminderForm(resolvePunchSchedule(user));
+  }, [user?.uid, user?.workScale, user?.punchSchedule?.enabled, user?.punchSchedule?.entryTime, user?.punchSchedule?.lunchOutTime, user?.punchSchedule?.lunchInTime, user?.punchSchedule?.exitTime]);
+
+  const handleSaveReminder = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!user?.uid) return;
+    setSavingReminder(true);
+    setReminderSaved(false);
+    try {
+      const payload: PunchSchedule = {
+        enabled: Boolean(reminderForm.enabled),
+        entryTime: (reminderForm.entryTime || '').trim(),
+        lunchOutTime: (reminderForm.lunchOutTime || '').trim(),
+        lunchInTime: (reminderForm.lunchInTime || '').trim(),
+        exitTime: (reminderForm.exitTime || '').trim(),
+      };
+      await updateDoc(doc(db, 'users', user.uid), {
+        punchSchedule: payload,
+      });
+      setReminderSaved(true);
+      setTimeout(() => setReminderSaved(false), 3000);
+    } catch (err) {
+      console.error('Erro ao salvar horários de lembrete:', err);
+      alert('Não foi possível salvar os horários do lembrete.');
+    } finally {
+      setSavingReminder(false);
+    }
+  };
+
+  const handleToggleReminder = async () => {
+    if (!user?.uid) return;
+    const nextEnabled = !reminderForm.enabled;
+    const nextForm: PunchSchedule = { ...reminderForm, enabled: nextEnabled };
+    setReminderForm(nextForm);
+    if (nextEnabled) {
+      playPunchReminderSound(true);
+    }
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        punchSchedule: {
+          enabled: nextEnabled,
+          entryTime: (nextForm.entryTime || '').trim(),
+          lunchOutTime: (nextForm.lunchOutTime || '').trim(),
+          lunchInTime: (nextForm.lunchInTime || '').trim(),
+          exitTime: (nextForm.exitTime || '').trim(),
+        },
+      });
+    } catch (err) {
+      console.error('Erro ao alternar lembrete:', err);
+    }
+  };
 
   // Geolocation States for Anti-Fraud
   const [currentCoords, setCurrentCoords] = useState<{ latitude: number; longitude: number; accuracy?: number } | null>(null);
@@ -749,6 +810,129 @@ export default function TimeClock() {
           </div>
         )}
       </div>
+
+      {/* Card: Lembrete Sonoro 5 min antes de bater o ponto */}
+      <form
+        onSubmit={handleSaveReminder}
+        className="bg-white rounded-3xl p-6 md:p-8 border border-slate-100 shadow-sm space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className={cn(
+              "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-colors",
+              reminderForm.enabled
+                ? "bg-amber-50 text-amber-600 border border-amber-200"
+                : "bg-slate-100 text-slate-400 border border-slate-200"
+            )}>
+              <AlarmClock className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Lembrete Sonoro de Ponto (5 min antes)</h3>
+              <p className="text-xs text-slate-500">
+                Receba um aviso sonoro automático 5 minutos antes de cada horário configurado.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleReminder}
+            className={cn(
+              "px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all shrink-0 cursor-pointer flex items-center gap-2 border",
+              reminderForm.enabled
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                : "bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200"
+            )}
+          >
+            <span className={cn(
+              "w-2 h-2 rounded-full",
+              reminderForm.enabled ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+            )} />
+            <span>{reminderForm.enabled ? 'Ativado' : 'Desativado'}</span>
+          </button>
+        </div>
+
+        <div className={cn(
+          "grid grid-cols-2 sm:grid-cols-4 gap-3 transition-opacity",
+          !reminderForm.enabled && "opacity-60"
+        )}>
+          <div className="space-y-1">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Entrada
+            </label>
+            <input
+              type="time"
+              value={reminderForm.entryTime || ''}
+              onChange={(e) => setReminderForm((prev) => ({ ...prev, entryTime: e.target.value }))}
+              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Saída Almoço
+            </label>
+            <input
+              type="time"
+              value={reminderForm.lunchOutTime || ''}
+              onChange={(e) => setReminderForm((prev) => ({ ...prev, lunchOutTime: e.target.value }))}
+              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Retorno Almoço
+            </label>
+            <input
+              type="time"
+              value={reminderForm.lunchInTime || ''}
+              onChange={(e) => setReminderForm((prev) => ({ ...prev, lunchInTime: e.target.value }))}
+              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400">
+              Saída
+            </label>
+            <input
+              type="time"
+              value={reminderForm.exitTime || ''}
+              onChange={(e) => setReminderForm((prev) => ({ ...prev, exitTime: e.target.value }))}
+              className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => playPunchReminderSound(true)}
+            className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+          >
+            <Volume2 className="w-4 h-4 text-amber-600" />
+            <span>Testar Alerta Sonoro</span>
+          </button>
+
+          <div className="flex items-center gap-3">
+            {reminderSaved && (
+              <span className="text-xs font-bold text-emerald-600 flex items-center gap-1">
+                <CheckCircle2 className="w-4 h-4" />
+                Horários salvos!
+              </span>
+            )}
+            <button
+              type="submit"
+              disabled={savingReminder}
+              className="px-4 py-2 bg-slate-900 hover:bg-black disabled:opacity-60 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingReminder ? 'Salvando...' : 'Salvar Horários'}</span>
+            </button>
+          </div>
+        </div>
+      </form>
 
       <div className="bg-white rounded-3xl p-8 border border-slate-100 shadow-sm">
         <div className="flex items-center gap-3 mb-6">

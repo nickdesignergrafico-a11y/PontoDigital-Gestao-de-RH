@@ -30,7 +30,8 @@ import {
   RefreshCw,
   UserCheck,
   Bell,
-  Volume2
+  Volume2,
+  AlarmClock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../lib/utils';
@@ -63,6 +64,7 @@ import OccurrenceBook from '../occurrences/OccurrenceBook';
 import ShiftBook from '../occurrences/ShiftBook';
 import SignedTimecards from '../employee/SignedTimecards';
 import { useAppBadge } from '../../hooks/useAppBadge';
+import { usePunchReminder } from '../../hooks/usePunchReminder';
 import { initAudioUnlock, playMessageAlertSound } from '../../lib/soundAlert';
 import {
   syncExistingFCMToken,
@@ -118,6 +120,13 @@ export default function Dashboard() {
 
   // Mantém o contador do ícone do aplicativo sempre sincronizado
   useAppBadge(pendingNotificationsCount);
+
+  // Monitora o horário de ponto e toca alerta sonoro 5 minutos antes
+  const {
+    activeAlert: punchReminderAlert,
+    dismissAlert: dismissPunchAlert,
+    replaySound: replayPunchSound,
+  } = usePunchReminder(user);
 
   // Permissão de Push & Som (alerta com tela desligada)
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
@@ -298,6 +307,10 @@ export default function Dashboard() {
         if (change.type === 'added' && !seenNotifIdsRef.current.has(change.doc.id)) {
           seenNotifIdsRef.current.add(change.doc.id);
           const data = change.doc.data() as { title?: string; message?: string; link?: string };
+          // Evita duplicar alerta/notificação já tocada pelo hook usePunchReminder
+          if (data.link === 'punch' && (data.title || '').includes('Faltam ')) {
+            return;
+          }
           sendBrowserNotification(
             data.title || 'Nova Mensagem da Empresa',
             data.message || 'Você recebeu uma nova notificação.',
@@ -715,6 +728,62 @@ export default function Dashboard() {
           <div className="hidden md:flex justify-end mb-6">
             <NotificationTray onNavigate={setCurrentView} />
           </div>
+
+          <AnimatePresence>
+            {punchReminderAlert && (
+              <motion.div
+                initial={{ opacity: 0, y: -16 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -16 }}
+                className="mb-5 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white rounded-2xl p-4 shadow-xl shadow-orange-500/25 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border border-white/20"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0 animate-bounce">
+                    <AlarmClock className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <p className="font-black text-sm leading-tight">
+                      {punchReminderAlert.minutesLeft <= 1
+                        ? 'Falta menos de 1 minuto para bater o ponto!'
+                        : `Faltam ${punchReminderAlert.minutesLeft} minutos para bater o ponto!`}
+                    </p>
+                    <p className="text-xs text-amber-50 font-medium mt-0.5">
+                      Lembrete: <strong>{punchReminderAlert.label}</strong> às <strong>{punchReminderAlert.scheduledTime}</strong>.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={replayPunchSound}
+                    className="px-3 py-2 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                    title="Ouvir alerta novamente"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Som</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dismissPunchAlert();
+                      setCurrentView('punch');
+                    }}
+                    className="px-4 py-2 bg-white text-orange-700 hover:bg-amber-50 font-black text-xs rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer whitespace-nowrap"
+                  >
+                    Bater Ponto Agora
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissPunchAlert}
+                    className="p-2 text-amber-50 hover:text-white hover:bg-white/15 rounded-xl transition-colors cursor-pointer"
+                    title="Dispensar lembrete"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {notifPermission !== 'granted' && !notifBannerDismissed && (
             <div className="mb-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl p-3.5 md:p-4 shadow-lg shadow-blue-600/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

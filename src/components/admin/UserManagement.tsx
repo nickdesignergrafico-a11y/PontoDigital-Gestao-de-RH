@@ -62,6 +62,11 @@ export default function UserManagement({
     salary: 0,
     admissionDate: '',
     photoURL: '',
+    punchReminderEnabled: true,
+    entryTime: '08:00',
+    lunchOutTime: '12:00',
+    lunchInTime: '13:00',
+    exitTime: '17:00',
   });
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -287,6 +292,11 @@ export default function UserManagement({
       salary: user.salary || 0,
       admissionDate: user.admissionDate || '',
       photoURL: user.photoURL || '',
+      punchReminderEnabled: user.punchSchedule?.enabled !== false,
+      entryTime: user.punchSchedule?.entryTime ?? (user.workScale === '12x36' ? '06:00' : '08:00'),
+      lunchOutTime: user.punchSchedule?.lunchOutTime ?? (user.workScale === '12x36' ? '' : '12:00'),
+      lunchInTime: user.punchSchedule?.lunchInTime ?? (user.workScale === '12x36' ? '' : '13:00'),
+      exitTime: user.punchSchedule?.exitTime ?? (user.workScale === '12x36' ? '18:00' : '17:00'),
     });
     setIsModalOpen(true);
   };
@@ -412,6 +422,13 @@ export default function UserManagement({
         salary: formData.role === 'admin' ? 0 : Number(formData.salary),
         admissionDate: formData.role === 'admin' ? '' : formData.admissionDate,
         photoURL: finalPhotoURL,
+        punchSchedule: {
+          enabled: Boolean(formData.punchReminderEnabled),
+          entryTime: formData.entryTime.trim(),
+          lunchOutTime: formData.lunchOutTime.trim(),
+          lunchInTime: formData.lunchInTime.trim(),
+          exitTime: formData.exitTime.trim(),
+        },
       });
 
       setSelectedPhotoFile(null);
@@ -480,6 +497,13 @@ export default function UserManagement({
         salary: formData.role === 'admin' ? 0 : Number(formData.salary),
         admissionDate: formData.role === 'admin' ? '' : formData.admissionDate,
         photoURL: finalPhotoURL,
+        punchSchedule: {
+          enabled: Boolean(formData.punchReminderEnabled),
+          entryTime: formData.entryTime.trim(),
+          lunchOutTime: formData.lunchOutTime.trim(),
+          lunchInTime: formData.lunchInTime.trim(),
+          exitTime: formData.exitTime.trim(),
+        },
         active: true,
         createdAt: new Date().toISOString(),
       });
@@ -498,6 +522,11 @@ export default function UserManagement({
         salary: 0,
         admissionDate: '',
         photoURL: '',
+        punchReminderEnabled: true,
+        entryTime: '08:00',
+        lunchOutTime: '12:00',
+        lunchInTime: '13:00',
+        exitTime: '17:00',
       });
 
       setIsModalOpen(false);
@@ -569,6 +598,11 @@ export default function UserManagement({
               salary: 0,
               admissionDate: new Date().toISOString().split('T')[0],
               photoURL: '',
+              punchReminderEnabled: true,
+              entryTime: '08:00',
+              lunchOutTime: '12:00',
+              lunchInTime: '13:00',
+              exitTime: '17:00',
             });
             setIsModalOpen(true);
           }}
@@ -907,11 +941,75 @@ export default function UserManagement({
                     <select 
                       className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold"
                       value={formData.workScale}
-                      onChange={e => setFormData({...formData, workScale: e.target.value as 'default' | '12x36'})}
+                      onChange={e => {
+                        const scale = e.target.value as 'default' | '12x36';
+                        setFormData({
+                          ...formData,
+                          workScale: scale,
+                          entryTime: scale === '12x36' ? '06:00' : '08:00',
+                          lunchOutTime: scale === '12x36' ? '' : '12:00',
+                          lunchInTime: scale === '12x36' ? '' : '13:00',
+                          exitTime: scale === '12x36' ? '18:00' : '17:00',
+                        });
+                      }}
                     >
                       <option value="default">Escala Padrão (5x2 / 6x1)</option>
                       <option value="12x36">Escala 12x36 (Vigia/Segurança)</option>
                     </select>
+                    <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-900">
+                          Alerta de Ponto (5 min antes)
+                        </span>
+                        <label className="flex items-center gap-1.5 text-[10px] font-bold text-amber-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={formData.punchReminderEnabled}
+                            onChange={e => setFormData({ ...formData, punchReminderEnabled: e.target.checked })}
+                            className="rounded border-amber-300 text-amber-600 focus:ring-amber-500"
+                          />
+                          <span>Ativo</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Entrada
+                          <input
+                            type="time"
+                            value={formData.entryTime}
+                            onChange={e => setFormData({ ...formData, entryTime: e.target.value })}
+                            className="mt-0.5 w-full px-2 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                          />
+                        </label>
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Saída Almoço
+                          <input
+                            type="time"
+                            value={formData.lunchOutTime}
+                            onChange={e => setFormData({ ...formData, lunchOutTime: e.target.value })}
+                            className="mt-0.5 w-full px-2 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                          />
+                        </label>
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Retorno Almoço
+                          <input
+                            type="time"
+                            value={formData.lunchInTime}
+                            onChange={e => setFormData({ ...formData, lunchInTime: e.target.value })}
+                            className="mt-0.5 w-full px-2 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                          />
+                        </label>
+                        <label className="text-[10px] font-bold text-slate-600">
+                          Saída
+                          <input
+                            type="time"
+                            value={formData.exitTime}
+                            onChange={e => setFormData({ ...formData, exitTime: e.target.value })}
+                            className="mt-0.5 w-full px-2 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-mono font-bold text-slate-800"
+                          />
+                        </label>
+                      </div>
+                    </div>
                     <input 
                       type="text" placeholder="Departamento" 
                       name="new_collaborator_department"

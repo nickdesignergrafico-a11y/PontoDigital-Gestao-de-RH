@@ -226,9 +226,16 @@ export const requestNotificationPermission = async (): Promise<NotificationPermi
 /**
  * Dispara alerta sonoro + notificação nativa do sistema/navegador (compatível com Android PWA e Desktop)
  */
-export const sendBrowserNotification = (title: string, body: string, link?: string) => {
-  // Toca o alerta sonoro + vibração imediatamente
-  playMessageAlertSound();
+export const sendBrowserNotification = (
+  title: string,
+  body: string,
+  link?: string,
+  skipSound = false
+) => {
+  // Toca o alerta sonoro + vibração imediatamente (exceto se um alarme específico já foi tocado)
+  if (!skipSound) {
+    playMessageAlertSound();
+  }
 
   // Ponte Kodular/AppInventor WebViewString para disparar o Notifier nativo no APK
   if (typeof window !== 'undefined' && (window as any).AppInventor) {

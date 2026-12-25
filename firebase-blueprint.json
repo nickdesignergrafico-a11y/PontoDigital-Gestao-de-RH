@@ -14,6 +14,8 @@
         "benefits": { "type": "object" },
         "password": { "type": "string" },
         "active": { "type": "boolean" },
+        "workScale": { "type": "string", "enum": ["default", "12x36"] },
+        "punchSchedule": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["cpf", "name", "role", "password"]
