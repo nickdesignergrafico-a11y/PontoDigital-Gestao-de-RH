@@ -34,6 +34,7 @@ import {
   deleteReadNotifications 
 } from '../../lib/notifications';
 import { useAppBadge } from '../../hooks/useAppBadge';
+import { marcarMensagensComoLidas } from '../../utils/unreadBadge';
 
 export default function NotificationTray({ onNavigate }: { onNavigate?: (view: any) => void }) {
   const { user } = useAuth();
@@ -91,13 +92,10 @@ export default function NotificationTray({ onNavigate }: { onNavigate?: (view: a
   };
 
   const markAllAsRead = async () => {
+    if (!user?.uid) return;
     const unread = notifications.filter(n => !n.read);
     if (!unread.length) return;
-    const batch = writeBatch(db);
-    unread.forEach(n => {
-      batch.update(doc(db, 'notifications', n.id), { read: true });
-    });
-    await batch.commit();
+    await marcarMensagensComoLidas(db, user.uid);
   };
 
   const deleteNotification = async (id: string, e?: React.MouseEvent) => {

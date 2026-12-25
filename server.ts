@@ -267,11 +267,14 @@ async function startServer() {
       // para atualizar o App Badge e tocar o alerta do sistema operacional com som.
       data: {
         title: String(opts.title),
+        titulo: String(opts.title),
         message: String(opts.message),
         body: String(opts.message),
+        corpo: String(opts.message),
         link: String(opts.link || '/#notifications'),
         type: String(opts.type || 'info'),
         unreadCount: String(badgeNum),
+        naoLidas: String(badgeNum),
         notificationId: String(opts.notificationId || Date.now()),
       },
       webpush: {

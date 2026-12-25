@@ -1,7 +1,7 @@
-importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-compat.js');
 
-const CACHE_NAME = 'pontodigital-cache-v7';
+const CACHE_NAME = 'pontodigital-cache-v8';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -29,20 +29,29 @@ try {
   const messaging = firebase.messaging();
 
   // Recebe notificações push com o aplicativo fechado ou tela desligada
-  messaging.onBackgroundMessage((payload) => {
-    const data = payload?.data || {};
-    const title = payload?.notification?.title || data.title || '📌 Ponto Digital';
-    const body = payload?.notification?.body || data.message || data.body || 'Você recebeu uma nova mensagem da empresa.';
-    const targetUrl = data.link || data.url || '/#notifications';
-    const rawBadge = data.unreadCount || payload?.notification?.badge;
-    const badgeNum = rawBadge ? parseInt(String(rawBadge), 10) : 1;
+  messaging.onBackgroundMessage(async (payload) => {
+    const dados = payload?.data || {};
+    const title = dados.titulo || payload?.notification?.title || dados.title || '📌 Ponto Digital';
+    const body =
+      dados.corpo ||
+      payload?.notification?.body ||
+      dados.message ||
+      dados.body ||
+      'Você tem uma nova mensagem no ponto.';
+    const targetUrl = dados.link || dados.url || '/#notifications';
+    const rawBadge = dados.naoLidas ?? dados.unreadCount ?? payload?.notification?.badge;
+    const total = Number(rawBadge || 0);
 
-    // Atualiza o contador numérico no ícone do aplicativo na tela inicial (Badging API)
-    if (self.navigator && 'setAppBadge' in self.navigator) {
-      if (!isNaN(badgeNum) && badgeNum > 0) {
-        self.navigator.setAppBadge(badgeNum).catch(() => {});
-      } else {
-        self.navigator.setAppBadge().catch(() => {});
+    // Atualiza ou limpa o contador numérico no ícone do aplicativo na tela inicial (Badging API)
+    if (self.navigator) {
+      try {
+        if (total > 0 && typeof self.navigator.setAppBadge === 'function') {
+          await self.navigator.setAppBadge(total);
+        } else if (typeof self.navigator.clearAppBadge === 'function') {
+          await self.navigator.clearAppBadge();
+        }
+      } catch {
+        // Ignora silenciosamente se não suportado neste ambiente
       }
     }
 
@@ -53,7 +62,7 @@ try {
         windowClients.forEach((client) => {
           client.postMessage({
             type: 'PUSH_RECEIVED',
-            payload: { title, body, link: targetUrl, unreadCount: badgeNum, notificationId: data.notificationId || '' }
+            payload: { title, body, link: targetUrl, unreadCount: total, notificationId: dados.notificationId || '' }
           });
         });
       })
@@ -67,20 +76,19 @@ try {
       silent: false,
       requireInteraction: true,
       renotify: true,
-      tag: data.notificationId ? `ponto-digital-msg-${data.notificationId}` : `ponto-digital-msg-${Date.now()}`,
+      tag: dados.notificationId ? `ponto-digital-msg-${dados.notificationId}` : 'mensagens-ponto',
       data: {
-        ...data,
+        ...dados,
         url: targetUrl,
         link: targetUrl,
-        unreadCount: badgeNum,
+        unreadCount: total,
+        naoLidas: total,
         receivedAt: Date.now()
       }
     };
 
-    return Promise.all([
-      broadcastPromise,
-      self.registration.showNotification(title, notificationOptions)
-    ]);
+    await broadcastPromise;
+    return self.registration.showNotification(title, notificationOptions);
   });
 } catch (err) {
   console.warn('[Service Worker] Aviso ao inicializar FCM compat:', err);

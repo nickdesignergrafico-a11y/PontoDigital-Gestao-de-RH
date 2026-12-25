@@ -72,6 +72,7 @@ import {
   sendBrowserNotification,
   enablePushAndSoundAlerts
 } from '../../lib/notifications';
+import { observarMensagensNaoLidas, marcarMensagensComoLidas } from '../../utils/unreadBadge';
 
 type View = 'home' | 'users' | 'punch' | 'requests' | 'payroll' | 'reports' | 'orders' | 'config' | 'timecard' | 'benefits' | 'chat' | 'timecard_receipts' | 'benefit_receipts' | 'admin_vacations' | 'occurrences' | 'signed_timecards' | 'shift_book' | 'service_posts' | 'blank_timecard' | 'profile' | 'notifications';
 
@@ -135,7 +136,6 @@ export default function Dashboard() {
   const [notifBannerDismissed, setNotifBannerDismissed] = useState(false);
   const [enablingNotifs, setEnablingNotifs] = useState(false);
   const [notifFeedback, setNotifFeedback] = useState<{ text: string; type: 'success' | 'warning' } | null>(null);
-  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   // PWA states
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -226,6 +226,18 @@ export default function Dashboard() {
     }
   };
 
+  const aoAbrirMensagens = async () => {
+    setCurrentView('notifications');
+    setIsSidebarOpen(false);
+    if (user?.uid && pendingNotificationsCount > 0) {
+      try {
+        await marcarMensagensComoLidas(db, user.uid);
+      } catch (err) {
+        console.error('Erro ao marcar mensagens como lidas:', err);
+      }
+    }
+  };
+
   // Listen to PWA install event
   useEffect(() => {
     const handleBeforeInstallPrompt = (e: Event) => {
@@ -299,41 +311,23 @@ export default function Dashboard() {
       return;
     }
 
-    // Escuta notificações não lidas para o contador de mensagens no ícone do app e alerta sonoro
-    seenNotifIdsRef.current.clear();
-    let isFirstNotifsLoad = true;
-    const notifsQuery = query(
-      collection(db, 'notifications'),
-      where('userId', '==', user.uid),
-      where('read', '==', false)
-    );
-    const unsubscribeNotifs = onSnapshot(notifsQuery, (snapshot) => {
-      setPendingNotificationsCount(snapshot.size);
-
-      if (isFirstNotifsLoad) {
-        snapshot.docs.forEach((d) => seenNotifIdsRef.current.add(d.id));
-        isFirstNotifsLoad = false;
-        return;
-      }
-
-      snapshot.docChanges().forEach((change) => {
-        if (change.type === 'added' && !seenNotifIdsRef.current.has(change.doc.id)) {
-          seenNotifIdsRef.current.add(change.doc.id);
-          const data = change.doc.data() as { title?: string; message?: string; link?: string };
-          // Evita duplicar alerta/notificação já tocada pelo hook usePunchReminder
-          if (data.link === 'punch' && (data.title || '').includes('Faltam ')) {
-            return;
-          }
-          sendBrowserNotification(
-            data.title || 'Nova Mensagem da Empresa',
-            data.message || 'Você recebeu uma nova notificação.',
-            data.link
-          );
+    // Escuta notificações não lidas para o contador no ícone do app (Badging API), botão interno e alerta sonoro
+    const unsubscribeNotifs = observarMensagensNaoLidas(
+      db,
+      user.uid,
+      (total) => setPendingNotificationsCount(total),
+      (data) => {
+        // Evita duplicar alerta/notificação já tocada pelo hook usePunchReminder
+        if (data.link === 'punch' && (data.title || '').includes('Faltam ')) {
+          return;
         }
-      });
-    }, (error) => {
-      console.error("Error listening to unread notifications:", error);
-    });
+        sendBrowserNotification(
+          data.title || 'Nova Mensagem da Empresa',
+          data.message || 'Você recebeu uma nova notificação.',
+          data.link
+        );
+      }
+    );
 
     if (isAdmin) {
       setPendingSlipsCount(0);
@@ -457,7 +451,7 @@ export default function Dashboard() {
             }}
           />
         ) : (
-          <EmployeeHome onNavigate={setCurrentView} />
+          <EmployeeHome onNavigate={setCurrentView} unreadMessagesCount={pendingNotificationsCount} />
         );
       case 'users':
         return (
@@ -644,8 +638,12 @@ export default function Dashboard() {
               <button
                 key={item.id}
                 onClick={() => {
-                  setCurrentView(item.id as View);
-                  setIsSidebarOpen(false);
+                  if (item.id === 'notifications') {
+                    void aoAbrirMensagens();
+                  } else {
+                    setCurrentView(item.id as View);
+                    setIsSidebarOpen(false);
+                  }
                 }}
                 className={cn(
                   "w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all group relative",
@@ -658,7 +656,7 @@ export default function Dashboard() {
                 <span className="font-medium">{item.label}</span>
                 {showBadge && (
                   <span className="ml-auto mr-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white leading-none shadow-md shadow-rose-500/40 animate-pulse">
-                    {badgeCount}
+                    {badgeCount > 99 ? '99+' : badgeCount}
                   </span>
                 )}
                 {currentView === item.id && !showBadge && (

@@ -50,6 +50,7 @@ import {
 } from '../../lib/notifications';
 import { playMessageAlertSound } from '../../lib/soundAlert';
 import { useAppBadge } from '../../hooks/useAppBadge';
+import { marcarMensagensComoLidas } from '../../utils/unreadBadge';
 
 interface EmployeeNotificationsProps {
   onNavigate?: (view: any) => void;
@@ -214,14 +215,11 @@ export default function EmployeeNotifications({ onNavigate }: EmployeeNotificati
 
   // Marcar todas como lidas
   const handleMarkAllAsRead = async () => {
+    if (!user?.uid) return;
     const unread = notifications.filter(n => !n.read);
     if (!unread.length) return;
     try {
-      const batch = writeBatch(db);
-      unread.forEach(n => {
-        batch.update(doc(db, 'notifications', n.id), { read: true });
-      });
-      await batch.commit();
+      await marcarMensagensComoLidas(db, user.uid);
       showFeedback("Todas as mensagens foram marcadas como lidas.");
     } catch (err) {
       console.error(err);

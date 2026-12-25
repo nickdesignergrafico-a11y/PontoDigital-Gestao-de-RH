@@ -29,9 +29,16 @@ import { cn, parseFirestoreTimestamp } from '../../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { createNotification, requestNotificationPermission, requestAndSaveFCMToken } from '../../lib/notifications';
 import { calculateVacationBalance, VacationBalance } from '../../lib/vacation';
+import { marcarMensagensComoLidas } from '../../utils/unreadBadge';
 import React from 'react';
 
-export default function EmployeeHome({ onNavigate }: { onNavigate: (v: any) => void }) {
+export default function EmployeeHome({
+  onNavigate,
+  unreadMessagesCount = 0,
+}: {
+  onNavigate: (v: any) => void;
+  unreadMessagesCount?: number;
+}) {
   const { user } = useAuth();
   const [recentPunch, setRecentPunch] = useState<Attendance | null>(null);
   const [loading, setLoading] = useState(true);
@@ -476,8 +483,18 @@ export default function EmployeeHome({ onNavigate }: { onNavigate: (v: any) => v
                 <button 
                   key={i}
                   onClick={() => {
-                    if (item.id === 'orders') setIsOrderModalOpen(true);
-                    else onNavigate(item.id);
+                    if (item.id === 'orders') {
+                      setIsOrderModalOpen(true);
+                    } else if (item.id === 'notifications') {
+                      if (user?.uid && unreadMessagesCount > 0) {
+                        void marcarMensagensComoLidas(db, user.uid).catch((err) => {
+                          console.error('Erro ao marcar mensagens como lidas:', err);
+                        });
+                      }
+                      onNavigate('notifications');
+                    } else {
+                      onNavigate(item.id);
+                    }
                   }}
                   className="w-full p-4 rounded-2xl border border-slate-50 hover:bg-slate-50 transition-all flex items-center gap-4 group"
                 >
@@ -485,6 +502,11 @@ export default function EmployeeHome({ onNavigate }: { onNavigate: (v: any) => v
                     <item.icon className={cn("w-5 h-5", item.color)} />
                   </div>
                   <span className="font-bold text-slate-700 flex-1 text-left">{item.label}</span>
+                  {item.id === 'notifications' && unreadMessagesCount > 0 && (
+                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white leading-none shadow-sm shadow-rose-500/40 animate-pulse">
+                      {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                    </span>
+                  )}
                   <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-900 group-hover:translate-x-1 transition-all" />
                 </button>
               ))}
@@ -511,9 +533,23 @@ export default function EmployeeHome({ onNavigate }: { onNavigate: (v: any) => v
 
           <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
             <div className="flex items-center justify-between mb-4 px-2">
-              <h3 className="font-bold text-slate-900">Comunicados & Mensagens</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-slate-900">Comunicados & Mensagens</h3>
+                {unreadMessagesCount > 0 && (
+                  <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-black text-white leading-none shadow-sm shadow-rose-500/40">
+                    {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                  </span>
+                )}
+              </div>
               <button 
-                onClick={() => onNavigate('notifications')}
+                onClick={() => {
+                  if (user?.uid && unreadMessagesCount > 0) {
+                    void marcarMensagensComoLidas(db, user.uid).catch((err) => {
+                      console.error('Erro ao marcar mensagens como lidas:', err);
+                    });
+                  }
+                  onNavigate('notifications');
+                }}
                 className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
               >
                 <span>Ver todas</span>
@@ -521,7 +557,14 @@ export default function EmployeeHome({ onNavigate }: { onNavigate: (v: any) => v
               </button>
             </div>
             <div 
-              onClick={() => onNavigate('notifications')}
+              onClick={() => {
+                if (user?.uid && unreadMessagesCount > 0) {
+                  void marcarMensagensComoLidas(db, user.uid).catch((err) => {
+                    console.error('Erro ao marcar mensagens como lidas:', err);
+                  });
+                }
+                onNavigate('notifications');
+              }}
               className="p-4 bg-slate-50 hover:bg-blue-50/50 transition-all rounded-2xl border border-slate-100 cursor-pointer group"
             >
               <div className="flex items-center justify-between gap-2 mb-2">

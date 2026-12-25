@@ -1,5 +1,5 @@
-importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-compat.js');
 
 // Configuração oficial do Firebase para o Service Worker do FCM
 firebase.initializeApp({
@@ -15,20 +15,31 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 // Handler de mensagens FCM em segundo plano (com o app fechado ou tela desligada)
-messaging.onBackgroundMessage((payload) => {
-  const data = payload?.data || {};
-  const notificationTitle = payload?.notification?.title || data.title || '📌 Ponto Digital';
-  const notificationBody = payload?.notification?.body || data.message || data.body || 'Você possui uma nova mensagem da empresa.';
-  const targetUrl = data.link || data.url || '/#notifications';
-  const rawBadge = data.unreadCount || payload?.notification?.badge;
-  const badgeNum = rawBadge ? parseInt(String(rawBadge), 10) : 1;
+messaging.onBackgroundMessage(async (payload) => {
+  const dados = payload?.data || {};
+  const notificationTitle =
+    dados.titulo || payload?.notification?.title || dados.title || '📌 Ponto Digital';
+  const notificationBody =
+    dados.corpo ||
+    payload?.notification?.body ||
+    dados.message ||
+    dados.body ||
+    'Você tem uma nova mensagem no ponto.';
+  const targetUrl = dados.link || dados.url || '/#notifications';
 
-  // Atualiza o contador de mensagens no ícone do aplicativo (Badging API)
-  if (self.navigator && 'setAppBadge' in self.navigator) {
-    if (!isNaN(badgeNum) && badgeNum > 0) {
-      self.navigator.setAppBadge(badgeNum).catch(() => {});
-    } else {
-      self.navigator.setAppBadge().catch(() => {});
+  const rawBadge = dados.naoLidas ?? dados.unreadCount ?? payload?.notification?.badge;
+  const total = Number(rawBadge || 0);
+
+  // Atualiza ou limpa o contador no ícone do aplicativo (Badging API)
+  if (self.navigator) {
+    try {
+      if (total > 0 && typeof self.navigator.setAppBadge === 'function') {
+        await self.navigator.setAppBadge(total);
+      } else if (typeof self.navigator.clearAppBadge === 'function') {
+        await self.navigator.clearAppBadge();
+      }
+    } catch {
+      // Ignora silenciosamente se não suportado neste ambiente
     }
   }
 
@@ -38,7 +49,13 @@ messaging.onBackgroundMessage((payload) => {
       windowClients.forEach((client) => {
         client.postMessage({
           type: 'PUSH_RECEIVED',
-          payload: { title: notificationTitle, body: notificationBody, link: targetUrl, unreadCount: badgeNum, notificationId: data.notificationId || '' }
+          payload: {
+            title: notificationTitle,
+            body: notificationBody,
+            link: targetUrl,
+            unreadCount: total,
+            notificationId: dados.notificationId || ''
+          }
         });
       });
     })
@@ -52,29 +69,28 @@ messaging.onBackgroundMessage((payload) => {
     silent: false,
     requireInteraction: true,
     renotify: true,
-    tag: data.notificationId ? `ponto-digital-msg-${data.notificationId}` : `ponto-digital-msg-${Date.now()}`,
+    tag: dados.notificationId ? `ponto-digital-msg-${dados.notificationId}` : 'mensagens-ponto',
     data: {
-      ...data,
+      ...dados,
       url: targetUrl,
       link: targetUrl,
-      unreadCount: badgeNum,
+      unreadCount: total,
+      naoLidas: total,
       receivedAt: Date.now()
     }
   };
 
-  return Promise.all([
-    broadcastPromise,
-    self.registration.showNotification(notificationTitle, notificationOptions)
-  ]);
+  await broadcastPromise;
+  return self.registration.showNotification(notificationTitle, notificationOptions);
 });
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SET_APP_BADGE') {
     const count = Number(event.data.count || 0);
     if (self.navigator) {
-      if (count > 0 && 'setAppBadge' in self.navigator) {
+      if (count > 0 && typeof self.navigator.setAppBadge === 'function') {
         self.navigator.setAppBadge(count).catch(() => {});
-      } else if (count <= 0 && 'clearAppBadge' in self.navigator) {
+      } else if (count <= 0 && typeof self.navigator.clearAppBadge === 'function') {
         self.navigator.clearAppBadge().catch(() => {});
       }
     }
